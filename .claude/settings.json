@@ -4,6 +4,34 @@
       "Write(/.worklog/**)",
       "Edit(/.worklog/**)",
       "Bash(date -u:*)"
+    ],
+    "deny": [
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * +*)",
+      "Bash(git -C * push * --force*)",
+      "Bash(git -C * push * -f*)",
+      "Bash(git rebase*)",
+      "Bash(git -C * rebase*)",
+      "Bash(git pull --rebase*)",
+      "Bash(git pull * --rebase*)",
+      "Bash(git reset --hard*)",
+      "Bash(git reset * --hard*)",
+      "Bash(git -C * reset --hard*)",
+      "Bash(rtk git push --force*)",
+      "Bash(rtk git push -f*)",
+      "Bash(rtk git push * --force*)",
+      "Bash(rtk git push * -f*)",
+      "Bash(rtk git rebase*)",
+      "Bash(rtk git reset --hard*)",
+      "Bash(rtk git reset * --hard*)"
+    ],
+    "ask": [
+      "Bash(git push*)",
+      "Bash(git -C * push*)",
+      "Bash(rtk git push*)"
     ]
   }
 }
