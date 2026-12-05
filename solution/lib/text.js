@@ -105,9 +105,16 @@ export function touches(sentence, line) {
 // --- lines that belong elsewhere -------------------------------------------------------------------
 
 // Temporary: it will end, so a line in a project file (which never ends) is the wrong home.
-export const TEMP = /\b(?:until|till)\b|\bfor (?:now|today|tonight|this (?:week|sprint|release|iteration)|the (?:moment|time being))\b|\btemporar(?:y|ily)\b|\b(?:today|tomorrow|this week) only\b|\bfor the next \w+/i;
+const TEMP_WORDS = /\bfor (?:now|today|tonight|this (?:week|sprint|release|iteration)|the (?:moment|time being))\b|\btemporar(?:y|ily)\b|\b(?:today|tomorrow|this week) only\b|\bfor the next \w+/i;
+// A line that ends: plainly temporary ("for today"), or hands-off with a condition ("don't touch
+// footer/ until the branch is merged"). A bare "until" doesn't count: "No new axios calls until the
+// dependency audit; use fetch" is a convention with a reason, and refusing it would push a lasting
+// decision into a hold.
+export const TEMP = { test: (s) => TEMP_WORDS.test(s) || (HOLD_VERB.test(s) && /\b(?:until|till)\b/i.test(s)),
+  exec: (s) => TEMP_WORDS.exec(s) || (HOLD_VERB.test(s) ? /\b(?:until|till)\b/i.exec(s) : null) };
 // One moment: "before every commit", "after a deploy".
-export const MOMENT = /\b(?:before|after|prior to)\s+(?:(?:any|every|each|a|an|the|you|we)\s+)?(?:commit|push|merg|deploy|releas|tag|publish|pull request|pr\b)\w*/i;
+// Only moments a command marks, which the plugin can catch (not 'before merging': that happens on a server).
+export const MOMENT = /\b(?:before|after|prior to)\s+(?:(?:any|every|each|a|an|the|you|we)\s+)?(?:commit|push|deploy|releas|tag|publish)\w*/i;
 // One kind of task: "for every release", "when cutting a version".
 export const TASK = /\b(?:for|on|with|in) (?:every|each|any) (?:release|deploy\w*|hotfix|migration|pull request|pr|merge|tag|version bump)\b|\b(?:when(?:ever)?|every time|each time) (?:(?:you|we|i|someone) )?(?:cut|releas|deploy|publish|ship|tag)\w*/i;
 

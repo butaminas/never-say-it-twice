@@ -203,3 +203,15 @@ test('Low: a secret in a knowledge file name or in nsit place --where is refused
   const r = s.nsit('place', '--kind', 'decision', '--text', 'No axios', '--who', 'me', '--why', 'none', '--where', `ui/*${RAND}*`);
   assert.equal(r.status, 3, r.stdout + r.stderr);
 });
+
+test('M7: lasting rules with "until" or "before merging" are placed, not sent to holds or moments', () => {
+  const root = project();
+  const s = session(root);
+  s.prompt('x');
+  const place = (text, where) => s.nsit('place', '--kind', 'decision', '--text', text, '--who', 'Rasa, me', '--why', 'a supply-chain scare', '--where', where);
+  assert.equal(place('No new axios calls in the UI until the dependency audit; use fetch with authHeaders', 'ui').status, 0);
+  assert.equal(place('Bump API_REVISION in server/api/revision.js before merging any change to what an endpoint returns', 'server/api').status, 0);
+  assert.equal(place("Don't touch the footer until the new-footer branch is merged", 'ui').status, 4, 'a hold is still a hold');
+  assert.equal(place('Run npm run lint before every commit', 'all').status, 4, 'a moment is still a moment');
+  assert.equal(place('For today, use port 4000', 'all').status, 4);
+});
