@@ -1,0 +1,59 @@
+---
+name: remember
+description: Record what should outlast this task. Use when the person, in passing or directly, states a decision, convention, rule, hold, deadline or correction about the project ("we agreed…", "from now on…", "always…", "never…", "leave X alone until…", "you missed…"), reverses or repeats one, or when a command failed because of how the project really works. Records it once, in the right place, with who said it, when and why. Don't ask first. Not for facts that only matter to the current task, and never for secrets.
+---
+
+# Record it once, in the right place
+
+Record it now, in this turn, without asking first: the person sees the edit and can undo it.
+Never record a secret (a key, token, password or `.env` value). Name the variable instead.
+If it only matters for the task at hand, or it is already recorded as it stands, record nothing and say so in one line.
+
+## 1. Pick the kind
+
+| It is | Kind | Example |
+|---|---|---|
+| A choice the team made | `decision` | "we agreed to stop using library X" |
+| How things are done here | `convention` | "tests sit next to the code" |
+| How the project really works, learned from a failure | `lesson` | "build before running the tests" |
+| Hands off something until a condition is met | `hold` | "leave the header alone until the redesign is merged" |
+| Only for one kind of task | `task` | "every hotfix also gets a changelog line" |
+| Only at one moment | `moment` | "run the linter before any commit" |
+
+## 2. Lasting kinds (decision, convention, lesson): ask where it goes, then make the edit
+
+```
+nsit place --kind decision --text '<the rule, one sentence, their words>' --who '<names; me = the person you are talking to>' --when '<today | yesterday | YYYY-MM-DD>' --why '<their reason, or none>' --where '<folder, or all>'
+```
+
+- Use single quotes around each value.
+- `--where`: the folder the rule is about, or `all` for the whole project.
+- `nsit place` prints the file, the exact line, and the line it replaces if there is one. Make that edit with Edit or Write, exactly as printed.
+
+| The rule is about | It goes in | Loaded |
+|---|---|---|
+| The whole project | `CLAUDE.md` | every session |
+| One folder | `.claude/rules/<folder>.md` with `paths:` | only when files there are read |
+| A command that failed | `CLAUDE.md`, merged into the line about that command | every session |
+
+Line format: `- <rule> — <who>, <YYYY-MM-DD>: <why>`
+
+## 3. Kinds with an end or a trigger (hold, task, moment): the plugin keeps them
+
+```
+nsit remember --kind hold --text '…' --who '…' --when '…' --why '…' --until '<condition>' --paths '<folder>/**'
+nsit remember --kind task --text '…' --who '…' --why '…' --task '<the kind of task>'
+nsit remember --kind moment --text '…' --who '…' --why '…' --before '<command>'
+```
+
+Don't also write these to `CLAUDE.md`: there they would never end and would load everywhere.
+
+## 4. Replace, never add
+
+- A line on the same topic exists: change that line. One rule, one line, one place.
+- The person reverses a rule: the old line goes. Don't keep both and don't mark the old one.
+- The person repeats a rule that is already recorded: change nothing.
+- Don't copy the rule to a second place (another file, auto memory, a code comment).
+- A missing flag makes `nsit` print exactly what to add. Run it again with that.
+
+When asked why something is done a certain way, answer from the recorded line: who, the date and the reason.

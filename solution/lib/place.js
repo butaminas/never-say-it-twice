@@ -1,0 +1,194 @@
+// `nsit place`: where a lasting rule goes and the exact line, computed by code so Claude never formats
+// a date or picks a file by guesswork. It writes nothing; Claude makes the edit, so the person sees it.
+import fs from 'node:fs';
+import path from 'node:path';
+import { findSecrets } from './secrets.js';
+import { localDate } from './render.js';
+import { whoami } from './project.js';
+import { TEMP, MOMENT, TASK, sameTopic, topicScore, rulePart, PROV, matched } from './text.js';
+import { instructionFiles, readSafe } from './instructions.js';
+import { topFolders, folderOf, ruleFileFor, stripFrontmatterWithOffset } from './native.js';
+import { commands } from './shell.js';
+
+export class Refusal extends Error {
+  constructor(code, message) { super(message); this.code = code; }
+}
+
+// --- who and when -----------------------------------------------------------------------------------
+
+const ME = /^(?:me|i|myself|user|the user|you|the person|me \(the user\))$/i;
+
+export function resolveWho(who, root) {
+  const names = String(who || '').split(/\s*(?:,|&|\band\b|\+)\s*/i).map((s) => s.trim()).filter(Boolean)
+    .map((n) => (ME.test(n) ? whoami(root) : n));
+  const uniq = [...new Set(names)];
+  if (!uniq.length) return null;
+  return uniq.length === 1 ? uniq[0] : uniq.slice(0, -1).join(', ') + ' and ' + uniq[uniq.length - 1];
+}
+
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+// today | yesterday | N days ago | a weekday (the most recent one before today) | YYYY-MM-DD. Not the future.
+export function resolveWhen(when, now = new Date()) {
+  const w = String(when || 'today').trim().toLowerCase().replace(/[.!]+$/, '');
+  const back = (n) => { const d = new Date(now); d.setDate(d.getDate() - n); return localDate(d); };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(w)) return w <= localDate(now) ? w : null;
+  if (/^(?:today|now|just now|this morning|this afternoon|this evening|tonight|earlier|earlier today)$/.test(w)) return back(0);
+  if (/^(?:yesterday|last night|yesterday (?:morning|afternoon|evening))$/.test(w)) return back(1);
+  let m = w.match(/^(\d+|a|one|two|three|four|five|six) days? ago$/);
+  if (m) { const n = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 }[m[1]] ?? Number(m[1]); return back(n); }
+  m = w.match(/^(?:last |on )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)$/);
+  if (m) { const diff = (now.getDay() - WEEKDAYS.indexOf(m[1]) + 7) % 7 || 7; return back(diff); }
+  return null;
+}
+
+// --- the line ---------------------------------------------------------------------------------------
+
+export function buildLine({ text, who, date, why }) {
+  const trimStop = (x) => String(x).trim().replace(/(?<!\.)\.$/, ''); // one full stop, not an ellipsis
+  const rule = trimStop(String(text).trim().replace(/^[-*]\s+/, ''));
+  const reason = why && !/^(?:none|-|n\/a|no reason)$/i.test(String(why).trim()) ? trimStop(why) : '';
+  return `- ${rule} — ${who}, ${date}${reason ? `: ${reason}` : ''}`;
+}
+
+// --- where it goes ----------------------------------------------------------------------------------
+
+function mainFile(root) {
+  if (fs.existsSync(path.join(root, 'CLAUDE.md')) || !fs.existsSync(path.join(root, '.claude/CLAUDE.md'))) return 'CLAUDE.md';
+  return '.claude/CLAUDE.md';
+}
+
+function folderList(root) { return topFolders(root).join(', ') || '(none)'; }
+
+export function resolveWhere(where, root, text) {
+  if (!where || where === true) {
+    const dir = folderOf(root, text);
+    throw new Refusal(2, dir
+      ? `nsit place: the text names the folder ${dir}/. Add --where ${dir} to load the rule only there, or --where all if it applies to the whole project.`
+      : `nsit place: add --where '<folder>' if the rule is about one folder, or --where all if it applies to the whole project. Top-level folders here: ${folderList(root)}.`);
+  }
+  const w = String(where).trim().replace(/^\.\//, '');
+  if (/^(?:all|project|everywhere|\.|\/)$/i.test(w)) return { all: true };
+  const base = w.replace(/\/\*\*.*$|\/\*.*$/, '').replace(/\/+$/, '');
+  const isGlob = /[*?{[]/.test(w);
+  let full;
+  try { full = fs.statSync(path.join(root, base)); } catch { full = null; }
+  if (!full || !full.isDirectory()) {
+    throw new Refusal(2, `nsit place: --where '${w}' is not a folder in this project. Top-level folders here: ${folderList(root)}. Pass a folder (ui), a glob (ui/**/*.js) or all.`);
+  }
+  return { all: false, glob: isGlob ? w : `${base}/**`, dir: base };
+}
+
+// --- finding a line to replace ----------------------------------------------------------------------
+
+function ruleLines(root, file) {
+  return stripFrontmatterWithOffset(readSafe(path.join(root, file))).lines
+    .filter(({ line }) => line.trim() && !/^\s*#/.test(line) && !/^\s*```/.test(line) && !/^---\s*$/.test(line));
+}
+
+const backticked = (s) => [...String(s).matchAll(/`([^`]+)`/g)].map((m) => commands(m[1]).map((c) => c.argv.join(' ')).join(' && ')).filter(Boolean);
+
+export function findSameTopic(root, target, text, kind) {
+  const files = [target, ...instructionFiles(root).filter((f) => f !== target)];
+  const cmds = kind === 'lesson' ? new Set(backticked(text)) : new Set();
+  let best = null;
+  for (const file of files) {
+    for (const { n, line } of ruleLines(root, file)) {
+      const score = topicScore(line, text);
+      const sameCommand = cmds.size && backticked(line).some((c) => cmds.has(c));
+      if (!sameTopic(line, text) && !sameCommand) continue;
+      const rank = score.shared + (sameCommand ? 10 : 0) + (file === target ? 0.5 : 0);
+      if (!best || rank > best.rank) best = { file, line: n, text: line, rank, plugin: PROV.test(line), sameCommand };
+    }
+  }
+  return best;
+}
+
+// Where a new line goes: after the last bullet of the section that holds the most related line, or of
+// a section about conventions (commands for a lesson), else at the end.
+export function insertionPoint(root, file, text, kind) {
+  const all = readSafe(path.join(root, file)).split('\n');
+  const sections = [];
+  let cur = { heading: null, start: 0, lastBullet: null };
+  all.forEach((line, i) => {
+    if (/^#{1,6}\s/.test(line)) { sections.push(cur); cur = { heading: line.trim(), start: i, lastBullet: null }; return; }
+    if (/^\s*[-*]\s/.test(line)) cur.lastBullet = i;
+  });
+  sections.push(cur);
+  let best = null, bestShared = 0;
+  for (const s of sections) {
+    if (s.lastBullet == null) continue;
+    for (let i = s.start; i <= s.lastBullet; i++) {
+      const sh = topicScore(all[i], text).shared;
+      if (sh > bestShared) { bestShared = sh; best = s; }
+    }
+  }
+  if (!best || bestShared < 2) {
+    const want = kind === 'lesson' ? /command|script|test|build|run/i : /convention|rule|guideline|decision|style/i;
+    best = sections.find((s) => s.heading && want.test(s.heading) && s.lastBullet != null) || null;
+  }
+  if (!best) {
+    let last = all.length;
+    while (last > 0 && !all[last - 1].trim()) last--;
+    return { after: last, heading: null };
+  }
+  return { after: best.lastBullet + 1, heading: best.heading };
+}
+
+// --- the whole command ------------------------------------------------------------------------------
+
+export function place(opt, { root, envValues = [], now = new Date() }) {
+  const kind = opt.kind;
+  if (!['decision', 'convention', 'lesson'].includes(kind)) {
+    throw new Refusal(2, 'nsit place: --kind must be decision, convention or lesson. For a hold, a task rule or a moment rule use: nsit remember --kind hold|task|moment');
+  }
+  if (!opt.text || opt.text === true) throw new Refusal(2, "nsit place: add --text '<the rule in one sentence, in the person's words>'");
+  if (!opt.who || opt.who === true) throw new Refusal(2, "nsit place: add --who '<who decided or said it>' (me = the person you are talking to; several: 'Ana, me')");
+  if (!opt.why || opt.why === true) throw new Refusal(2, "nsit place: add --why '<the reason they gave>', or --why none if they gave none");
+  const date = resolveWhen(opt.when ?? 'today', now);
+  if (!date) throw new Refusal(2, `nsit place: --when '${opt.when}' is not a day I can resolve. Use today, yesterday, 'N days ago', a weekday name, or YYYY-MM-DD.`);
+  if (findSecrets([opt.text, opt.who, opt.why].join('\n'), { envValues }).length) {
+    throw new Refusal(3, 'nsit place: the text holds what looks like a secret (a key, token or .env value). Run it again without the value; name the variable instead.');
+  }
+  if (!opt['as-is']) {
+    const t = matched(TEMP, opt.text);
+    if (t) throw new Refusal(4, `nsit place: this reads as temporary ("${t}"). A line in a project file never ends. Use: nsit remember --kind hold --until '<condition>' … If it is permanent after all, run the same command with --as-is.`);
+    const m = matched(MOMENT, opt.text) || matched(TASK, opt.text);
+    if (m) throw new Refusal(4, `nsit place: this reads as a rule for one kind of task or one moment ("${m}"). Use: nsit remember --kind task --task '<the kind of task>' … or --kind moment --before '<command>' … If it applies all the time, run the same command with --as-is.`);
+  }
+  const where = kind === 'lesson' ? { all: true } : resolveWhere(opt.where, root, opt.text);
+  const who = resolveWho(opt.who, root);
+  const line = buildLine({ text: opt.text, who, date, why: opt.why });
+
+  let target, isNew = false, glob = null;
+  if (where.all) target = mainFile(root);
+  else { ({ file: target, isNew } = ruleFileFor(root, where.glob)); glob = where.glob; }
+  if (!isNew && !fs.existsSync(path.join(root, target))) isNew = true;
+
+  const loaded = where.all ? 'loaded in every session' : `loads only when files under ${where.dir}/ are read`;
+  const out = [`Target: ${target}${isNew ? ' (new' + (glob ? '; ' : ', ') + loaded + ')' : ` (${loaded})`}`];
+  const same = findSameTopic(root, target, opt.text, kind);
+
+  if (same && same.plugin && same.file === target) {
+    out.push(`Line ${same.line} is an earlier version of this rule. Replace it with one Edit (old_string = the old line):`, '',
+      `old: ${same.text.trim()}`, `new: ${line}`, '', "Don't keep both lines.");
+    return { text: out.join('\n') + '\n', target, line, replaces: same };
+  }
+  if (same && same.sameCommand && kind === 'lesson' && same.file === target) {
+    const merged = buildLine({ text: `${rulePart(same.text).replace(/(?<!\.)\.$/, '')}. ${String(opt.text).trim()}`, who, date, why: opt.why });
+    out.push(`Line ${same.line} is about the same command. Replace it with one line that keeps what it says and carries the lesson (adjust the wording if needed, keep the end):`, '',
+      `old: ${same.text.trim()}`, `new: ${merged}`, '', "Don't add a second line about the command.");
+    return { text: out.join('\n') + '\n', target, line: merged, replaces: same };
+  }
+  if (isNew) {
+    const body = glob ? `---\npaths:\n  - "${glob}"\n---\n\n${line}\n` : `${line}\n`;
+    out.push('Create it with Write, exactly:', '', body.trimEnd(), '');
+  } else {
+    const at = insertionPoint(root, target, opt.text, kind);
+    out.push(at.heading ? `Add this line after line ${at.after}, the last bullet under "${at.heading}":` : `Add this line at the end (after line ${at.after}):`, '', line, '');
+  }
+  if (same && same.plugin) out.push(`Also delete line ${same.line} of ${same.file}, the earlier version of this rule.`);
+  else if (same) out.push(`Line ${same.line} of ${same.file} may be on the same topic: "${rulePart(same.text).slice(0, 120)}". If the new rule replaces it, edit that line instead of adding one.`);
+  out.push("Don't write this rule anywhere else.");
+  return { text: out.join('\n') + '\n', target, line, replaces: same };
+}

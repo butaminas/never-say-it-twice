@@ -237,6 +237,17 @@ export function writeIdentity(data, dir, project) {
   atomicWrite(identityFile(data, dir), text);
 }
 
+// Redact secrets in a knowledge file Claude wrote outside the guards (a shell redirect, say). The
+// safety net behind the PreToolUse checks; returns how many spans were removed.
+export function sweepFile(file, envValues) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return 0; }
+  const r = redact(text, { envValues });
+  if (!r.removed) return 0;
+  atomicWrite(file, r.text);
+  return r.removed;
+}
+
 export function openStore(project, { env = process.env } = {}) {
   return new Store({ data: dataRoot(env), project, envValues: envSecrets(project.root) });
 }

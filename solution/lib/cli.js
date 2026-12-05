@@ -1,14 +1,24 @@
-// nsit: the command Claude runs (through the Bash tool) to work with project memories.
-import { identify } from './project.js';
-import { openStore, dataRoot } from './store.js';
-import { attribution } from './render.js';
-import { whoami } from './project.js';
+// nsit: the command Claude runs (through the Bash tool) to record, place, end and list project memories.
+// Exit codes: 0 done; 2 a field is missing or wrong (stderr says what to add); 3 refused, it holds a
+// secret; 4 refused once, it belongs elsewhere (stderr says how to override).
+import { identify, whoami } from './project.js';
+import { openStore, dataRoot, readIdentity, SecretError, shortHash } from './store.js';
+import { attribution, localDate } from './render.js';
+import { place, resolveWho, resolveWhen, Refusal } from './place.js';
+import { provenanceLines } from './native.js';
+import { findSecrets } from './secrets.js';
+import { PROV, rulePart, normLine } from './text.js';
 
 const HELP = `nsit: project memory for Claude Code (never-say-it-twice)
 
-  nsit status          where this project's memories are kept, and how many
-  nsit list [--all]    active memories (--all includes ended ones)
-  nsit help            this text
+  nsit place --kind decision|convention|lesson --text '…' --who '…' [--when '…'] --why '…' --where <folder>|all
+      Where a lasting rule goes and the exact line to write. Writes nothing itself.
+  nsit remember --kind hold|task|moment --text '…' --who '…' [--when '…'] --why '…'
+      [--until '<condition>' --paths '<glob>'] [--task '<kind of task>'] [--before '<command>']
+      Keeps a rule that ends or applies only at one moment. The plugin brings it up by itself.
+  nsit end <id> --why '…'        a kept rule no longer applies
+  nsit list [--all] [--kind k]    what is recorded (--all includes ended ones)
+  nsit status                     where this project's memories are kept
 `;
 
 const BOOLEAN = new Set(['all', 'as-is', 'json']);
@@ -29,25 +39,113 @@ export function parseArgs(argv) {
   return { pos, opt };
 }
 
+function projectHere(env = process.env) {
+  const dir = env.NSIT_PROJECT_ROOT || process.cwd();
+  let data = null;
+  try { data = dataRoot(env); } catch { /* checked in main */ }
+  return (data && readIdentity(data, dir)) || identify(dir);
+}
+
+// Mark the current turn in the session scratch (read by the Stop hook).
+function markTurn(store, patch) {
+  const sid = process.env.NSIT_SESSION;
+  if (!sid) return;
+  try { store.updateSession(sid, (cur) => { cur.turn = { ...(cur.turn || {}), ...patch }; }); } catch { /* best effort */ }
+}
+
+const out = (s) => process.stdout.write(s.endsWith('\n') ? s : s + '\n');
+const err = (s) => process.stderr.write(s.endsWith('\n') ? s : s + '\n');
+
+const KEPT = {
+  hold: { need: ['until', 'paths'], msg: "nsit remember: a hold needs --until '<what ends it: a branch merged, a date, a file that appears>' and --paths '<what it covers>'" },
+  task: { need: ['task'], msg: 'nsit remember: a task rule needs --task \'<the kind of task it is for, e.g. "cutting a version">\'' },
+  moment: { need: ['before'], msg: 'nsit remember: a moment rule needs --before \'<the command it must come before, e.g. "git commit">\'' },
+};
+
 const commands = {
-  help() { process.stdout.write(HELP); return 0; },
+  help() { out(HELP); return 0; },
 
   status() {
-    const project = identify(process.env.NSIT_PROJECT_ROOT || process.cwd());
+    const project = projectHere();
     const store = openStore(project);
     const active = store.list().length, all = store.list({ status: null }).length;
-    process.stdout.write(`project: ${project.root}\nstore: ${store.dir}\nmemories: ${active} active, ${all - active} ended\nnode: ${process.version}\n`);
+    out(`project: ${project.root}\nstore: ${store.dir}\nmemories: ${active} active, ${all - active} ended\nnode: ${process.version}`);
+    return 0;
+  },
+
+  place({ opt }) {
+    const project = projectHere();
+    const store = openStore(project);
+    const r = place(opt, { root: project.root, envValues: store.envValues });
+    out(r.text);
+    markTurn(store, { placed: r.target, placed_line: shortHash(normLine(r.line)) });
+    return 0;
+  },
+
+  remember({ opt }) {
+    const project = projectHere();
+    const store = openStore(project);
+    const kind = opt.kind;
+    if (['decision', 'convention', 'lesson'].includes(kind)) throw new Refusal(2, `nsit remember: --kind ${kind} lives in the project's files. Use: nsit place --kind ${kind} …`);
+    if (!KEPT[kind]) throw new Refusal(2, 'nsit remember: --kind must be hold, task or moment. For a decision, convention or lesson use: nsit place');
+    if (!opt.text || opt.text === true) throw new Refusal(2, "nsit remember: add --text '<the rule in one sentence, in the person's words>'");
+    if (!opt.who || opt.who === true) throw new Refusal(2, "nsit remember: add --who '<who said it>' (me = the person you are talking to)");
+    if (!opt.why || opt.why === true) throw new Refusal(2, "nsit remember: add --why '<the reason they gave>', or --why none if they gave none");
+    if (KEPT[kind].need.some((k) => !opt[k] || opt[k] === true)) throw new Refusal(2, KEPT[kind].msg);
+    const said = resolveWhen(opt.when ?? 'today');
+    if (!said) throw new Refusal(2, `nsit remember: --when '${opt.when}' is not a day I can resolve. Use today, yesterday, 'N days ago', a weekday name, or YYYY-MM-DD.`);
+    const fields = [opt.text, opt.who, opt.why, opt.until, opt.paths, opt.task, opt.before].filter((x) => typeof x === 'string');
+    if (findSecrets(fields.join('\n'), { envValues: store.envValues }).length) {
+      throw new Refusal(3, 'nsit remember: the text holds what looks like a secret (a key, token or .env value). Run it again without the value; name the variable instead.');
+    }
+    const me = whoami(project.root);
+    const decided = String(resolveWho(opt.who, project.root)).split(/, | and /);
+    const meta = { kind, decided_by: decided, said_at: said, recorded_by: me, why: /^none$/i.test(opt.why) ? null : opt.why };
+    if (kind === 'hold') { meta.until = opt.until; meta.paths = String(opt.paths).split(',').map((s) => s.trim()).filter(Boolean); }
+    if (kind === 'task') meta.task = opt.task;
+    if (kind === 'moment') meta.before = opt.before;
+    const { meta: saved } = store.write(meta, String(opt.text));
+    out(`Recorded ${kind} ${saved.id} (${attribution(saved, { me })}). It is kept by the plugin and comes up by itself; don't also write it to CLAUDE.md, a rule file or auto memory.`);
+    markTurn(store, { recorded: true });
+    return 0;
+  },
+
+  end({ pos, opt }) {
+    const project = projectHere();
+    const store = openStore(project);
+    const id = pos[0];
+    const active = store.list();
+    const listing = active.map(({ meta, body }) => `${meta.id} ${meta.kind} "${body.split('\n')[0].slice(0, 40)}"`).join('; ') || 'none';
+    if (!id) throw new Refusal(2, `nsit end: add the id. Active: ${listing}`);
+    const cur = /^\d{8}-[0-9a-f]{6}$/.test(id) ? store.read(id) : null;
+    if (!cur) throw new Refusal(2, `nsit end: no memory ${id}. Active: ${listing}`);
+    if (cur.meta.status === 'ended') { out(`Already ended on ${String(cur.meta.ended_at || '').slice(0, 10)}.`); return 0; }
+    if (!opt.why || opt.why === true) throw new Refusal(2, "nsit end: add --why '<what ended it>'");
+    if (findSecrets(String(opt.why), { envValues: store.envValues }).length) throw new Refusal(3, 'nsit end: the reason holds what looks like a secret. Run it again without the value.');
+    const by = opt.who ? resolveWho(opt.who, project.root) : whoami(project.root);
+    store.end(id, { by, why: opt.why });
+    out(`Ended ${id} (${cur.meta.kind}): "${cur.body.split('\n')[0]}". Reason: ${opt.why}.`);
+    markTurn(store, { recorded: true });
     return 0;
   },
 
   list({ opt }) {
-    const project = identify(process.env.NSIT_PROJECT_ROOT || process.cwd());
+    const project = projectHere();
     const store = openStore(project);
-    const items = store.list({ status: opt.all ? null : 'active' });
-    if (!items.length) { process.stdout.write('No memories recorded for this project.\n'); return 0; }
+    const items = store.list({ status: opt.all ? null : 'active', kind: typeof opt.kind === 'string' ? opt.kind : null });
+    const native = opt.kind ? [] : provenanceLines(project.root);
+    if (!items.length && !native.length) { out('No memories recorded for this project.'); return 0; }
     const me = whoami(project.root);
     for (const { meta, body } of items) {
-      process.stdout.write(`${meta.id}  ${meta.kind}${meta.status === 'ended' ? ' (ended)' : ''}  ${attribution(meta, { me })}\n  ${body.split('\n')[0]}\n`);
+      const extra = meta.kind === 'hold' ? ` until: ${meta.until}; covers ${(meta.paths || []).join(', ')}` : meta.kind === 'task' ? ` for: ${meta.task}` : meta.kind === 'moment' ? ` before: ${meta.before}` : '';
+      out(`${meta.id}  ${meta.kind}${meta.status === 'ended' ? ' (ended)' : ''}  ${attribution(meta, { me })}${extra}\n  ${body.split('\n')[0]}`);
+    }
+    if (native.length) {
+      out('Recorded in project files:');
+      for (const n of native) {
+        const m = PROV.exec(n.text);
+        out(`  ${n.file}:${n.line}  ${rulePart(n.text).slice(0, 80)}  (${m[1]}, ${m[2]})`);
+      }
     }
     return 0;
   },
@@ -57,12 +155,17 @@ export async function main(argv) {
   const { pos, opt } = parseArgs(argv);
   const name = pos.shift() || 'help';
   const cmd = commands[name];
-  if (!cmd) { process.stderr.write(`nsit: unknown command "${name}". Run: nsit help\n`); return 2; }
-  try {
-    dataRoot();
-  } catch (e) {
-    if (name !== 'help') { process.stderr.write(`nsit: ${e.message}\n`); return 1; }
+  if (!cmd) { err(`nsit: unknown command "${name}". Run: nsit help`); return 2; }
+  if (name !== 'help') {
+    try { dataRoot(); } catch (e) { err(`nsit: ${e.message}`); return 1; }
   }
-  return cmd({ pos, opt });
+  try {
+    return cmd({ pos, opt });
+  } catch (e) {
+    if (e instanceof Refusal) { err(e.message); return e.code; }
+    if (e instanceof SecretError) { err(`nsit ${name}: the text holds what looks like a secret (a key, token or .env value). Run it again without the value; name the variable instead.`); return 3; }
+    throw e;
+  }
 }
 
+export { localDate };

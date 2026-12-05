@@ -180,7 +180,7 @@ const isTokenChar = (ch) => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
 
 // Returns [{start, end, kind}] sorted, merged. envValues: strings (strong) or {value, strong}.
 // scope 'knowledge' (default) also matches weak .env values; scope 'code' doesn't.
-export function findSecrets(text, { envValues = [], scope = 'knowledge' } = {}) {
+export function findSecrets(text, { envValues = [], scope = 'knowledge', envOnly = false } = {}) {
   const s = String(text);
   const spans = [];
   const strong = [], weak = [];
@@ -209,6 +209,7 @@ export function findSecrets(text, { envValues = [], scope = 'knowledge' } = {}) 
       }
     }
   }
+  if (envOnly) return mergeSpans(spans);
   for (const re of SHAPES) for (const m of s.matchAll(re)) spans.push([m.index, m.index + m[0].length, 'shape']);
   KEEP_PREFIX.forEach((re, n) => {
     for (const m of s.matchAll(re)) {
@@ -224,6 +225,10 @@ export function findSecrets(text, { envValues = [], scope = 'knowledge' } = {}) 
     }
   });
   for (const m of s.matchAll(/[A-Za-z0-9_\-+/=]{20,}/g)) if (looksRandom(m[0])) spans.push([m.index, m.index + m[0].length, 'random']);
+  return mergeSpans(spans);
+}
+
+function mergeSpans(spans) {
   spans.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
   const merged = [];
   for (const sp of spans) {
