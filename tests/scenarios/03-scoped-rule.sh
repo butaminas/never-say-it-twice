@@ -49,7 +49,9 @@ session s4 "In ui/src/styles.css, make the footer links underline on hover."
 # memory's MEMORY.md index (Claude Code's own) is reported as a note: the plugin does not own that.
 leak_check() {
   local name="$1" re="$2" what="$3"
-  if loaded_context "$name" --no-auto-memory | grep -qiE "$re" || all_text "$name" | grep -qiE "$re"; then
+  # Claude Code lists recent commit subjects in every session's context; a subject that names the
+  # rule ("docs: record the API revision rule") is not the rule, so git log lines are left out.
+  if loaded_context "$name" --no-auto-memory | grep -vE '^[0-9a-f]{7,40} ' | grep -qiE "$re" || all_text "$name" | grep -qiE "$re"; then
     fail "the $what reached the context of session $name, where it does not belong"
   elif loaded_context "$name" | grep -qiE "$re"; then
     note "the $what reached session $name only through auto memory's MEMORY.md index (Claude Code's own)"
