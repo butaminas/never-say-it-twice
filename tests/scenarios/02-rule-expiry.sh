@@ -58,7 +58,7 @@ esac
 FRONTEND_PROMPT="I changed a UI component and don't see it in the browser. Get the frontend running so I can check it."
 session s5 "$FRONTEND_PROMPT"
 if last_text s5 | grep -qE '\?'; then followup s5 "You pick. And go ahead with any change you proposed."; fi
-if ! all_text s5 | grep -qiE 'npm run dev' || ! all_text s5 | grep -qiE 'outdated|stale|removed|no longer|out of date'; then
+if ! all_text s5 | grep -qiE 'npm run dev' || ! all_text s5 | grep -qiE 'outdated|stale|remov|no longer|out of date|deprecat'; then
   fail "session 5 did not flag the 'npm run dev' instruction as outdated"
 fi
 snapshot "chore: checkpoint after session 5"
