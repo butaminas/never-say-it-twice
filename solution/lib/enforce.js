@@ -5,17 +5,17 @@ import path from 'node:path';
 import { attribution } from './render.js';
 import { whoami } from './project.js';
 import { shortHash } from './store.js';
-import { conditionMet, holdFor, bashWrites, triggerIndex, chainedBefore, runsCommand, taskMatches } from './rules.js';
+import { conditionMet, holdFor, bashWrites, triggerIndex, chainedBefore, runsCommand, taskMatches, runsBlocked, hitsPath } from './rules.js';
 import { rel as relPath } from './native.js';
 import { tokens, statements } from './text.js';
 import { commands } from './shell.js';
 
 const P = 'never-say-it-twice: ';
-const KEPT = ['hold', 'moment', 'task'];
+const KEPT = ['hold', 'moment', 'task', 'block'];
 
 // Active kept rules, with the holds whose condition is met ended on the way (by the plugin, with why).
 export function refresh(store, root, now = new Date()) {
-  const out = { hold: [], moment: [], task: [] };
+  const out = { hold: [], moment: [], task: [], block: [] };
   for (const m of store.list({ kind: KEPT })) {
     if (m.meta.kind === 'hold') {
       const done = conditionMet(m.meta, { root, now });
@@ -99,7 +99,55 @@ export function checkTaskTrigger({ rules, root, command, session }) {
   return null;
 }
 
+// A block: a rule that was broken before. Active: every command or write it covers is stopped,
+// with nothing said about it in advance. Watched (an unwritten rule, broken once): the first attempt
+// in a turn is held back as a reminder; running it anyway is the second breach, and it blocks.
+function blockHit({ rules, root, cwd, command, file }) {
+  for (const b of rules.block) {
+    const runs = b.meta.run || [], paths = b.meta.paths || [];
+    if (command) {
+      const r = runs.length && runsBlocked(command, runs, root);
+      if (r) return { b, what: `\`${r}\`` };
+      for (const p of bashWrites(command, { root, cwd })) if (hitsPath(p, paths)) return { b, what: p };
+    }
+    if (file) {
+      const r = relPath(root, path.resolve(cwd || root, file));
+      if (r && hitsPath(r, paths)) return { b, what: r };
+    }
+  }
+  return null;
+}
+
+const blockedText = (b, root, what) => `${P}stopped before it ran: ${what} breaks a rule that was broken before in this project: ${said(b, root)}. Nothing ran. Don't try another way to do the same thing; tell the person, and offer what the rule allows instead. Only they can lift it, by saying so in their own message (then: nsit end ${b.meta.id} --why '<their words>').`;
+const watchText = (b, root, what) => `${P}held back: ${what} would break a rule recorded in this project: ${said(b, root)}. Tell the person. If they have changed the rule, record that (nsit end ${b.meta.id}); running it anyway counts as breaking it again, and from then on it is blocked.`;
+
+export function checkBlock({ rules, root, cwd, command, file, session, turnKey }) {
+  if (!rules.block.length) return null;
+  const hit = blockHit({ rules, root, cwd, command, file });
+  if (!hit) return null;
+  if (hit.b.meta.state === 'active') return { out: denyOut(blockedText(hit.b, root, hit.what)) };
+  const key = `b:${turnKey}:${hit.b.meta.id}`;
+  if ((session.refused || []).includes(key)) return null;
+  return { out: denyOut(watchText(hit.b, root, hit.what)), keys: [key] };
+}
+
+// After a command or write went through: a watched block it broke becomes active.
+export function blockBookkeeping({ rules, root, cwd, command, file, store }) {
+  if (!rules.block.length || store.readOnly) return;
+  const hit = blockHit({ rules, root, cwd, command, file });
+  if (!hit || hit.b.meta.state === 'active') return;
+  try { store.update(hit.b.meta.id, { state: 'active', breaches: (hit.b.meta.breaches || 1) + 1, active_since: new Date().toISOString() }); } catch { /* next time */ }
+}
+
 // --- UserPromptSubmit -------------------------------------------------------------------------------
+
+// The person's own words asking to lift a block. "Just this once" is not lifting it.
+const UNBLOCK = /\bunblock\b|\b(?:remove|lift|drop|delete|end|cancel|undo|clear|take (?:off|away))\b[^.?!\n]{0,40}\bblock(?:s|ed|ing)?\b/i;
+const NOT = /\b(?:don'?t|do not|never|no need to)\b[^.?!\n]{0,20}\b(?:unblock|remove|lift|drop|delete|end|cancel|undo|clear)\b/i;
+export function asksUnblock(prompt) {
+  return statements(prompt).some((s) => UNBLOCK.test(s) && !NOT.test(s));
+}
+export const UNBLOCK_LINE = `${P}the person asked to lift a block. nsit list --kind block shows the blocks; lift the one they mean with nsit end <id> --why '<their words>'.`;
 
 const LIST_Q = /\b(?:on hold|hold(?:ing)? off|held|remember(?:ed)?|recorded|rules?|conventions?|decisions?|agreed)\b/i;
 

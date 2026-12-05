@@ -10,7 +10,7 @@ import { cue, statements, touches, WHY } from './text.js';
 import { provenanceLines, rel as relPath, classify } from './native.js';
 import { checkWrite, checkBash, isAutoMemory, NSIT_SAFE, WRITES_KNOWLEDGE } from './guards.js';
 import { staleLines, removalLine, noteFailure, noteEdit, noteSuccess, LESSON_LINE } from './learn.js';
-import { refresh, checkHoldWrite, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping } from './enforce.js';
+import { refresh, checkHoldWrite, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping, checkBlock, blockBookkeeping, asksUnblock, UNBLOCK_LINE } from './enforce.js';
 
 const P = 'never-say-it-twice: ';
 const CUE_LINE = `${P}part of this message may be meant to outlast the current task (a decision, convention, hold, deadline or correction). If so, record it once with the never-say-it-twice:remember skill, with who said it, the date and the reason. If it only concerns this task, record nothing.`;
@@ -106,7 +106,7 @@ const handlers = {
         let carried = false;
         if (level !== 'strong' && prev.cue === 'strong' && !prev.recorded && !prev.carried && prompt.length < 80 && YES.test(prompt)) { level = 'strong'; carried = true; }
         cur.prev = { cue: prev.cue || 'none', recorded: !!prev.recorded };
-        cur.turn = { p: shortHash(input.prompt_id), cue: level, carried, recorded: false, recorded_project: false, placed: null, placed_line: null, blocked: false };
+        cur.turn = { p: shortHash(input.prompt_id), cue: level, carried, recorded: false, recorded_project: false, placed: null, placed_line: null, blocked: false, unblock: asksUnblock(prompt) };
       });
     }
     const lines = [];
@@ -115,6 +115,7 @@ const handlers = {
     if (rules) {
       const r = promptLines({ rules, root: project.root, prompt });
       lines.push(...r.lines);
+      if (rules.block.length && asksUnblock(prompt)) lines.push(UNBLOCK_LINE);
       if (r.told.length && sid && !store.readOnly) {
         try { store.updateSession(sid, (cur) => { cur.told = [...new Set([...(cur.told || []), ...r.told])]; }); } catch { /* optional */ }
       }
@@ -140,6 +141,7 @@ const handlers = {
     };
     const rules = refresh(store, project.root);
     const root = project.root;
+    const turnKey = turnOf(session, input).p || 'none';
     if (tool === 'Read') return checkHoldRead({ rules, root, cwd: ctx.cwd, file: ti.file_path });
     if (tool === 'Bash') {
       const command = String(ti.command || '');
@@ -148,15 +150,18 @@ const handlers = {
       if (NSIT_SAFE.test(command)) {
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'never-say-it-twice: recording command' } };
       }
+      const bl = checkBlock({ rules, root, cwd: ctx.cwd, command, session, turnKey });
+      if (bl) { remember(bl.keys); return bl.out; }
       const held = checkHoldBash({ rules, root, cwd: ctx.cwd, command });
       if (held) return held;
-      const turnKey = turnOf(session, input).p || 'none';
       for (const r of [checkMoment({ rules, root, command, session, turnKey }), checkTaskTrigger({ rules, root, command, session })]) {
         if (r) { remember(r.keys); return r.out; }
       }
       return null;
     }
     if (!['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool)) return null;
+    const bl = checkBlock({ rules, root, cwd: ctx.cwd, file: ti.file_path || ti.notebook_path, session, turnKey });
+    if (bl) { remember(bl.keys); return bl.out; }
     const held = checkHoldWrite({ rules, root, cwd: ctx.cwd, file: ti.file_path || ti.notebook_path });
     if (held) return held;
     const res = checkWrite({
@@ -194,14 +199,16 @@ const handlers = {
       const resp = input.tool_response || {};
       context = removalLine(project.root, c, [resp.stdout, resp.stderr].filter((x) => typeof x === 'string').join('\n'));
     }
-    const rules = tool === 'Bash' ? refresh(store, project.root) : null;
+    let rules = null;
+    try { rules = refresh(store, project.root); } catch { /* none */ }
+    if (rules) blockBookkeeping({ rules, root: project.root, cwd: ctx.cwd, command: tool === 'Bash' ? c : null, file: tool === 'Bash' ? null : ti.file_path, store });
     store.updateSession(sid, (cur) => {
       const turn = p && cur.turn && cur.turn.p === p ? cur.turn : null;
       if (turn && recorded) turn.recorded = true;
       if (turn && inProject) turn.recorded_project = true;
       if (turn && edited) noteEdit(turn);
       if (turn && tool === 'Bash') noteSuccess(turn, c);
-      if (rules && rules.moment.length) momentBookkeeping({ rules, root: project.root, command: c, cur });
+      if (tool === 'Bash' && rules && rules.moment.length) momentBookkeeping({ rules, root: project.root, command: c, cur });
     });
     return context ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } } : null;
   },

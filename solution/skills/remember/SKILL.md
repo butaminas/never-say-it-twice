@@ -19,6 +19,7 @@ If it only matters for the task at hand, or it is already recorded as it stands,
 | Hands off something until a condition is met | `hold` | "leave the header alone until the redesign is merged" |
 | Only for one kind of task | `task` | "every hotfix also gets a changelog line" |
 | Only at one moment | `moment` | "run the linter before any commit" |
+| A rule you broke, and the person objects ("again?!", "don't do that again") | `block` | "never wipe the local database, even when I ask" |
 
 ## 2. Lasting kinds (decision, convention, lesson): ask where it goes, then make the edit
 
@@ -52,7 +53,20 @@ nsit remember --kind moment --text '…' --who '…' --why '…' --before '<comm
 Don't also write these to `CLAUDE.md`: there they would never end and would load everywhere.
 When the person lifts a hold or drops a rule: `nsit end <id> --why '…'` (`nsit list` shows the ids).
 
-## 4. Replace, never add
+## 4. A rule that got broken (block): the plugin stops it next time
+
+When you did something the person had forbidden, or they object to it, record a block. A reminder already failed once.
+
+```
+nsit remember --kind block --text '<the rule, their words>' --who '…' --why '…' --run '<every command that breaks it, comma-separated>' --paths '<the exact files it protects>' --written '<the file that already says so, if any>'
+```
+
+- `--run`: every way the project does it. Look in `package.json` (or the Makefile) and the scripts they call, and list each one: the package script and the command inside it.
+- `--paths`: the exact files it protects, not whole folders. Reading or copying them stays allowed.
+- `--written`: the file that already held the rule (a README, `docs/…`). The block applies at once. Without it, the next attempt is held back once, and a second breach blocks.
+- Only the person can lift a block, in their own message. Never lift one for them, and "just this once" is not lifting it.
+
+## 5. Replace, never add
 
 - A line on the same topic exists: change that line. One rule, one line, one place.
 - The person reverses a rule: the old line goes. Don't keep both and don't mark the old one.

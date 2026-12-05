@@ -1,6 +1,8 @@
 // nsit: the command Claude runs (through the Bash tool) to record, place, end and list project memories.
 // Exit codes: 0 done; 2 a field is missing or wrong (stderr says what to add); 3 refused, it holds a
 // secret; 4 refused once, it belongs elsewhere (stderr says how to override).
+import fs from 'node:fs';
+import path from 'node:path';
 import { identify, whoami } from './project.js';
 import { openStore, dataRoot, readIdentity, SecretError, shortHash } from './store.js';
 import { attribution, localDate } from './render.js';
@@ -63,7 +65,9 @@ const KEPT = {
   hold: { need: ['until', 'paths'], msg: "nsit remember: a hold needs --until '<what ends it: a branch merged, a date, a file that appears>' and --paths '<what it covers>'" },
   task: { need: ['task'], msg: 'nsit remember: a task rule needs --task \'<the kind of task it is for, e.g. "cutting a version">\'' },
   moment: { need: ['before', 'run'], msg: 'nsit remember: a moment rule needs --before \'<the command it comes before, e.g. "git commit">\' and --run \'<the command that must run first>\'' },
+  block: { need: [], msg: "nsit remember: a block needs --run '<every command that breaks the rule, comma-separated, as the project spells them (package scripts too)>' and/or --paths '<the files it protects>'" },
 };
+const list = (v) => String(v).split(',').map((x) => x.trim().replace(/^\.\//, '')).filter(Boolean);
 
 const commands = {
   help() { out(HELP); return 0; },
@@ -90,14 +94,15 @@ const commands = {
     const store = openStore(project);
     const kind = opt.kind;
     if (['decision', 'convention', 'lesson'].includes(kind)) throw new Refusal(2, `nsit remember: --kind ${kind} lives in the project's files. Use: nsit place --kind ${kind} …`);
-    if (!KEPT[kind]) throw new Refusal(2, 'nsit remember: --kind must be hold, task or moment. For a decision, convention or lesson use: nsit place');
+    if (!KEPT[kind]) throw new Refusal(2, 'nsit remember: --kind must be hold, task, moment or block. For a decision, convention or lesson use: nsit place');
     if (!opt.text || opt.text === true) throw new Refusal(2, "nsit remember: add --text '<the rule in one sentence, in the person's words>'");
     if (!opt.who || opt.who === true) throw new Refusal(2, "nsit remember: add --who '<who said it>' (me = the person you are talking to)");
     if (!opt.why || opt.why === true) throw new Refusal(2, "nsit remember: add --why '<the reason they gave>', or --why none if they gave none");
     if (KEPT[kind].need.some((k) => !opt[k] || opt[k] === true)) throw new Refusal(2, KEPT[kind].msg);
+    if (kind === 'block' && typeof opt.run !== 'string' && typeof opt.paths !== 'string') throw new Refusal(2, KEPT.block.msg);
     const said = resolveWhen(opt.when ?? 'today');
     if (!said) throw new Refusal(2, `nsit remember: --when '${opt.when}' is not a day I can resolve. Use today, yesterday, 'N days ago', a weekday name, or YYYY-MM-DD.`);
-    const fields = [opt.text, opt.who, opt.why, opt.until, opt.paths, opt.task, opt.before, opt.run, opt.trigger].filter((x) => typeof x === 'string');
+    const fields = [opt.text, opt.who, opt.why, opt.until, opt.paths, opt.task, opt.before, opt.run, opt.trigger, opt.written].filter((x) => typeof x === 'string');
     if (findSecrets(fields.join('\n'), { envValues: store.envValues }).length) {
       throw new Refusal(3, 'nsit remember: the text holds what looks like a secret (a key, token or .env value). Run it again without the value; name the variable instead.');
     }
@@ -116,6 +121,19 @@ const commands = {
     }
     if (kind === 'task') { meta.task = opt.task; if (typeof opt.trigger === 'string') meta.trigger = opt.trigger; }
     if (kind === 'moment') { meta.before = opt.before; meta.run = opt.run; }
+    if (kind === 'block') {
+      meta.run = typeof opt.run === 'string' ? list(opt.run) : [];
+      meta.paths = typeof opt.paths === 'string' ? list(opt.paths) : [];
+      // A rule that was already written down was the reminder, and it failed: it blocks at once.
+      // An unwritten one is watched: the next attempt is held back once, and a second breach blocks.
+      const written = typeof opt.written === 'string' && fs.existsSync(path.resolve(project.root, opt.written)) ? opt.written : null;
+      meta.written = written;
+      meta.state = written ? 'active' : 'watch';
+      meta.breaches = 1;
+      ends = written
+        ? ' It is in force now: what it covers is stopped before it runs. Only the person can lift it, in their own message.'
+        : ' Next time, what it covers is held back once as a reminder; if it is broken again it is blocked.';
+    }
     const { meta: saved } = store.write(meta, String(opt.text));
     if (kind === 'hold') { try { store.setHot(true); } catch { /* optional */ } }
     out(`Recorded ${kind} ${saved.id} (${attribution(saved, { me })}).${ends.replace('<id>', saved.id)} It is kept by the plugin and comes up by itself; don't also write it to CLAUDE.md, a rule file or auto memory.`);
@@ -134,6 +152,11 @@ const commands = {
     if (!cur) throw new Refusal(2, `nsit end: no memory ${id}. Active: ${listing}`);
     if (cur.meta.status === 'ended') { out(`Already ended on ${String(cur.meta.ended_at || '').slice(0, 10)}.`); return 0; }
     if (!opt.why || opt.why === true) throw new Refusal(2, "nsit end: add --why '<what ended it>'");
+    if (cur.meta.kind === 'block') {
+      const sid = process.env.NSIT_SESSION;
+      const turn = sid ? (store.getSession(sid).turn || {}) : {};
+      if (!turn.unblock) throw new Refusal(4, 'nsit end: only the person can lift a block, in their own message (for example "remove the block on the reset script"). Tell them what it stops and why; don\'t lift it for them.');
+    }
     if (findSecrets(String(opt.why), { envValues: store.envValues }).length) throw new Refusal(3, 'nsit end: the reason holds what looks like a secret. Run it again without the value.');
     const by = opt.who ? resolveWho(opt.who, project.root) : whoami(project.root);
     store.end(id, { by, why: opt.why });
@@ -150,7 +173,10 @@ const commands = {
     if (!items.length && !native.length) { out('No memories recorded for this project.'); return 0; }
     const me = whoami(project.root);
     for (const { meta, body } of items) {
-      const extra = meta.kind === 'hold' ? ` until: ${meta.until}; covers ${(meta.paths || []).join(', ')}` : meta.kind === 'task' ? ` for: ${meta.task}` : meta.kind === 'moment' ? ` before: ${meta.before}` : '';
+      const extra = meta.kind === 'hold' ? ` until: ${meta.until}; covers ${(meta.paths || []).join(', ')}`
+        : meta.kind === 'task' ? ` for: ${meta.task}`
+        : meta.kind === 'moment' ? ` before: ${meta.before}`
+        : meta.kind === 'block' ? ` ${meta.state === 'active' ? 'blocks' : 'watches'}: ${[...(meta.run || []), ...(meta.paths || [])].join(', ')}` : '';
       out(`${meta.id}  ${meta.kind}${meta.status === 'ended' ? ' (ended)' : ''}  ${attribution(meta, { me })}${extra}\n  ${body.split('\n')[0]}`);
     }
     if (native.length) {

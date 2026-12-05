@@ -73,7 +73,7 @@ export function holdFor(holds, relPath) {
   return holds.find((h) => (h.meta.paths || []).some((g) => matches(g, relPath))) || null;
 }
 
-const READERS = new Set(['cat', 'less', 'more', 'head', 'tail', 'grep', 'rg', 'ag', 'ls', 'wc', 'diff', 'file', 'stat', 'bat', 'jq', 'find', 'tree', 'echo', 'printf', 'test', '[']);
+const READERS = new Set(['cat', 'less', 'more', 'head', 'tail', 'grep', 'rg', 'ag', 'ls', 'wc', 'diff', 'file', 'stat', 'bat', 'jq', 'tree', 'echo', 'printf', 'test', '[']);
 const PM = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 const PM_WRITES = new Set(['install', 'i', 'add', 'remove', 'rm', 'uninstall', 'un', 'update', 'up', 'upgrade', 'pkg', 'version', 'init', 'dedupe', 'link', 'unlink', 'set-script']);
 
@@ -119,15 +119,30 @@ export function bashWrites(command, { root, cwd }) {
     } else if (cmd === 'composer' && ['require', 'remove', 'update', 'install'].includes(files[0])) { add('composer.json'); add('composer.lock'); }
     else if (['pip', 'pip3', 'poetry', 'uv'].includes(cmd) && ['add', 'remove', 'install', 'uninstall', 'lock'].includes(files[0])) ['requirements.txt', 'pyproject.toml', 'poetry.lock', 'uv.lock'].forEach(add);
     else if (cmd === 'go' && ['get', 'mod'].includes(files[0])) { add('go.mod'); add('go.sum'); }
+    else if (cmd === 'sqlite3' && args.some((x) => /\b(?:drop|delete|truncate|update|insert|alter|replace|vacuum)\b/i.test(x))) add(files[0]);
+    else if (cmd === 'find' && args.includes('-delete')) add(files[0]);
   }
   return [...out];
 }
 
 // --- moments ----------------------------------------------------------------------------------------
 
-// argv of a command with git's global options dropped (git -C x commit → git commit).
-function canonical(argv) {
-  if (path.basename(argv[0] || '') !== 'git') return argv;
+// Interpreter options that set how a program runs, not which: --env-file=.env, --inspect, -u.
+const SETTING = /^(?:--[a-z][\w-]*=.*|--(?:no|inspect|experimental|trace|enable|disable|max|stack|unhandled|env-file)[\w-]*|-[uBOW]\w*)$/;
+const INTERPRETERS = new Set(['node', 'nodejs', 'python', 'python3', 'ruby', 'php', 'perl', 'deno', 'bun', 'tsx', 'ts-node']);
+
+// argv of a command in a form two spellings of one command share: git's global options dropped
+// (git -C x commit → git commit), an interpreter's own options dropped (node --env-file=.env x.mjs
+// → node x.mjs), ./ dropped from paths, the program by its base name.
+export function canonical(argv) {
+  const a = argv.map((x, i) => (i === 0 ? path.basename(x) : x.replace(/^\.\//, '')));
+  if (INTERPRETERS.has(a[0])) {
+    let i = 1;
+    while (i < a.length && SETTING.test(a[i])) i++;
+    return [a[0], ...a.slice(i)];
+  }
+  argv = a;
+  if (argv[0] !== 'git') return argv;
   const out = ['git'];
   for (let i = 1; i < argv.length; i++) {
     if (['-C', '-c', '--git-dir', '--work-tree'].includes(argv[i])) { i++; continue; }
@@ -171,4 +186,34 @@ export function taskMatches(prompt, task) {
   const have = tokens(prompt);
   for (const t of want) if (t.length >= 4 && have.has(t)) return true;
   return false;
+}
+
+// --- blocks ---------------------------------------------------------------------------------------
+
+// The spellings of one forbidden command: itself, and the body of its package script when that is a
+// single command (npm run reset → node scripts/reset.mjs). A script that chains several commands
+// is matched by its name only, so a block never catches the harmless steps inside it.
+function spellings(run, root) {
+  const top = commands(run);
+  if (top.length !== 1) return top.map((c) => canonical(c.argv));
+  const out = [canonical(top[0].argv)];
+  const inner = expand(run, root).slice(1);
+  if (inner.length === 1) out.push(canonical(inner[0].argv));
+  return out;
+}
+
+// Does a command line run one of a block's commands (in any spelling, also through another script)?
+export function runsBlocked(line, runs, root) {
+  const have = expand(line, root).map((c) => canonical(c.argv));
+  for (const r of runs) {
+    for (const want of spellings(r, root)) {
+      if (want.length && have.some((h) => startsWith(h, want))) return r;
+    }
+  }
+  return null;
+}
+
+// Does a written path hit a protected one (the path itself, or a folder that holds it)?
+export function hitsPath(written, globs) {
+  return globs.find((g) => matches(g, written) || g.replace(/\/\*\*$/, '').startsWith(written + '/') || written === '.') || null;
 }
