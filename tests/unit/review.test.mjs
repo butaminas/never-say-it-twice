@@ -71,3 +71,78 @@ test('H7: ordinary names and stock passwords from .env are usable in code and ru
   assert.ok(denied(s.pre('Write', leak)));
   assert.ok(denied(s.pre('Write', leak)));
 });
+
+const KEY = 'base64:q3J5cHRvZ3JhcGhpY2tleTEyMzQ1Njc4OTBhYmNkZWY=';
+const SHA = '3f9a1c7e5b2d8f04a6c1e9b7d3f5a2c8e0b4d6f1';
+const DIGEST = 'sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
+const withEnv = (root) => { fs.writeFileSync(path.join(root, '.env'), `APP_KEY=${KEY}\nDB_PATH=data/app.sqlite\n`); return root; };
+const read = (f) => fs.readFileSync(f, 'utf8');
+
+test('H6: the sweep leaves the person\'s own lines alone, also ones they add between turns', () => {
+  const root = withEnv(project());
+  const cm = path.join(root, 'CLAUDE.md');
+  fs.appendFileSync(cm, `\n- Pinned to upstream commit ${SHA}.\n`);
+  const s = session(root);
+  s.prompt('Add a line about two-space indentation to CLAUDE.md.');
+  fs.appendFileSync(cm, '- Use two-space indentation.\n');
+  s.post('Edit', { file_path: cm });
+  s.stop();
+  assert.match(read(cm), new RegExp(SHA));
+  // The person edits by hand between turns.
+  fs.appendFileSync(cm, `- Image: ghcr.io/acme/app@${DIGEST}\n`);
+  s.prompt('Rename the Last Used header to Last Seen.');
+  s.post('Edit', { file_path: path.join(root, 'ui/src/components/ClientList.js') });
+  s.stop();
+  assert.match(read(cm), new RegExp(DIGEST.replace(':', '.')));
+});
+
+test('H5: a shell write of the key into any knowledge file is swept right after the command', () => {
+  const root = withEnv(project());
+  const s = session(root);
+  const mem = path.join(path.dirname(s.base.transcript_path), 'memory');
+  const skill = path.join(root, '.claude/skills/s/SKILL.md');
+  const userMd = path.join(path.dirname(path.dirname(path.dirname(s.base.transcript_path))), 'CLAUDE.md');
+  fs.mkdirSync(mem, { recursive: true });
+  fs.mkdirSync(path.dirname(skill), { recursive: true });
+  fs.writeFileSync(path.join(mem, 'notes.md'), 'notes\n');
+  fs.writeFileSync(skill, '---\nname: s\n---\nbody\n');
+  fs.writeFileSync(userMd, '# me\n');
+  s.start();
+  s.prompt('Note the env setup somewhere.');
+  const targets = [path.join(root, 'CLAUDE.md'), path.join(root, '.claude/rules/env.md'), path.join(mem, 'notes.md'), skill, userMd, path.join(root, '.claude/agent-memory/r/MEMORY.md')];
+  for (const t of targets) { fs.mkdirSync(path.dirname(t), { recursive: true }); fs.appendFileSync(t, `APP_KEY=${KEY}\n`); }
+  s.post('Bash', { command: 'python3 -c "..."' });
+  for (const t of targets) assert.doesNotMatch(read(t), /q3J5cHRvZ3JhcGhp/, t);
+  assert.match(read(path.join(root, "CLAUDE.md")), /\[removed\]/);
+});
+
+test('H5: a turn that never reached Stop is swept before the next prompt', () => {
+  const root = withEnv(project());
+  const s = session(root);
+  s.prompt('Do something.');
+  fs.appendFileSync(path.join(root, 'CLAUDE.md'), `- key ${KEY}\n`); // written by a tool no hook saw
+  s.prompt('Next.');
+  assert.doesNotMatch(read(path.join(root, 'CLAUDE.md')), /q3J5cHRvZ3JhcGhp/);
+});
+
+test('H6: a symlinked CLAUDE.md stays a symlink after a sweep', () => {
+  const root = withEnv(project());
+  fs.renameSync(path.join(root, 'CLAUDE.md'), path.join(root, 'AGENTS.md'));
+  fs.symlinkSync('AGENTS.md', path.join(root, 'CLAUDE.md'));
+  const s = session(root);
+  s.prompt('x');
+  fs.appendFileSync(path.join(root, 'CLAUDE.md'), `- key ${KEY}\n`);
+  s.post('Bash', { command: 'true' });
+  assert.ok(fs.lstatSync(path.join(root, 'CLAUDE.md')).isSymbolicLink());
+  assert.doesNotMatch(read(path.join(root, 'AGENTS.md')), /q3J5cHRvZ3JhcGhp/);
+});
+
+test('H6: with no baseline (plugin enabled mid-session) nothing is swept, only noted', () => {
+  const root = withEnv(project());
+  const cm = path.join(root, 'CLAUDE.md');
+  fs.appendFileSync(cm, `\n- Pinned to upstream commit ${SHA}.\n`);
+  const s = session(root);
+  fs.rmSync(path.join(s.data, 'projects'), { recursive: true, force: true }); // no SessionStart record
+  s.post('Bash', { command: 'true' });
+  assert.match(read(cm), new RegExp(SHA));
+});

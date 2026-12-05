@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { identify } from './project.js';
-import { openStore, writeEnvFile, dataRoot, readIdentity, writeIdentity, shortHash, sweepFile } from './store.js';
+import { openStore, writeEnvFile, dataRoot, readIdentity, writeIdentity, shortHash } from './store.js';
+import { knowledgeFiles, syncKnowledge } from './sweep.js';
 import { cue, statements, touches, WHY } from './text.js';
-import { provenanceLines, rel as relPath, classify, instructionFiles as instructionFilesForSweep } from './native.js';
+import { provenanceLines, rel as relPath, classify } from './native.js';
 import { checkWrite, checkBash, isAutoMemory, NSIT_SAFE, WRITES_KNOWLEDGE } from './guards.js';
 import { staleLines, removalLine, noteFailure, noteEdit, noteSuccess, LESSON_LINE } from './learn.js';
 import { refresh, checkHoldWrite, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping } from './enforce.js';
@@ -70,6 +71,7 @@ const handlers = {
     try { store.saveProject(); } catch { /* a locked or read-only store must not stop the session */ }
     if (ctx.input.source === 'startup') { try { store.pruneSessions(); } catch { /* next time */ } }
     if (ctx.input.session_id) { try { store.updateSession(ctx.input.session_id, (cur) => { cur.started = cur.started || Date.now(); }); } catch { /* optional */ } }
+    try { syncKnowledge(store, ctx.input.session_id, knowledgeFiles(project.root, ctx.input.transcript_path, ctx.env), 'baseline'); } catch { /* the guards still apply */ }
     try { refresh(store, project.root); } catch { /* holds are checked again on use */ }
     const out = {};
     if (store.readOnly) out.systemMessage = 'never-say-it-twice: this project\'s memory was written by a newer version of the plugin, so this version only reads it. Update the plugin to record new memories.';
@@ -89,6 +91,14 @@ const handlers = {
       if (touched) break;
     }
     const sid = input.session_id;
+    // Edits made between turns are the person's: take them as the baseline. If the last turn never
+    // reached Stop (interrupted), sweep what it left first.
+    if (sid) {
+      try {
+        const t = store.getSession(sid).turn;
+        syncKnowledge(store, sid, knowledgeFiles(project.root, input.transcript_path, ctx.env), t && !t.stopped ? 'sweep' : 'baseline');
+      } catch { /* the guards still apply */ }
+    }
     if (sid && input.prompt_id && !store.readOnly) {
       store.updateSession(sid, (cur) => {
         const prev = cur.turn || {};
@@ -160,20 +170,23 @@ const handlers = {
   PostToolUse(ctx) {
     const { input, store, project } = ctx;
     const sid = input.session_id;
-    if (!sid || store.readOnly) return null;
+    if (!sid) return null;
+    // The safety net, after every change by any route: lines Claude added to a knowledge file are swept.
+    try { syncKnowledge(store, sid, knowledgeFiles(project.root, input.transcript_path, ctx.env), 'sweep'); } catch { /* best effort */ }
+    if (store.readOnly) return null;
     const tool = input.tool_name;
     const ti = input.tool_input || {};
     const p = input.prompt_id ? shortHash(input.prompt_id) : null;
     // recorded: anything kept (Stop reads it); inProject: kept in the project's files or the store,
     // which makes a second copy in auto memory a drift.
-    let recorded = false, inProject = false, sweep = null, edited = false, context = null;
+    let recorded = false, inProject = false, edited = false, context = null;
     const c = String(ti.command || '');
     if (['Edit', 'Write', 'MultiEdit'].includes(tool) && ti.file_path) {
       const abs = path.resolve(ctx.cwd || project.root, ti.file_path);
-      if (isAutoMemory(abs, input.transcript_path)) { recorded = true; sweep = abs; }
+      if (isAutoMemory(abs, input.transcript_path)) recorded = true;
       else {
         const r = relPath(project.root, abs);
-        if (r && ['always', 'scoped', 'knowledge'].includes(classify(r, null))) { recorded = true; inProject = true; sweep = abs; }
+        if (r && ['always', 'scoped', 'knowledge'].includes(classify(r, null))) { recorded = true; inProject = true; }
         else edited = true;
       }
     } else if (tool === 'Bash') {
@@ -189,9 +202,7 @@ const handlers = {
       if (turn && edited) noteEdit(turn);
       if (turn && tool === 'Bash') noteSuccess(turn, c);
       if (rules && rules.moment.length) momentBookkeeping({ rules, root: project.root, command: c, cur });
-      if (sweep) cur.written = [...new Set([...(cur.written || []), shortHash(sweep, 16)])].slice(-100);
     });
-    if (sweep) sweepFile(sweep, store.envValues);
     return context ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } } : null;
   },
 
@@ -209,9 +220,13 @@ const handlers = {
   Stop(ctx) {
     const { input, store, project } = ctx;
     const sid = input.session_id;
-    if (!sid || store.readOnly) return null;
-    // Safety net: redact secrets in the instruction files Claude touched by shell this session.
-    try { sweepInstructionFiles(project.root, store, store.getSession(sid).started); } catch { /* best effort */ }
+    if (!sid) return null;
+    try { syncKnowledge(store, sid, knowledgeFiles(project.root, input.transcript_path, ctx.env), 'sweep'); } catch { /* best effort */ }
+    if (store.readOnly) return null;
+    if (input.prompt_id) {
+      const p0 = shortHash(input.prompt_id);
+      try { store.updateSession(sid, (cur) => { if (cur.turn && cur.turn.p === p0) cur.turn.stopped = true; }); } catch { /* optional */ }
+    }
     if (input.stop_hook_active === true || input.permission_mode === 'plan' || !input.prompt_id) return null;
     const p = shortHash(input.prompt_id);
     let block = null;
@@ -225,16 +240,6 @@ const handlers = {
     return block ? { decision: 'block', reason: block } : null;
   },
 };
-
-// The instruction files changed during this session, swept for secrets. Files the person had before
-// the session are theirs: left as they are.
-function sweepInstructionFiles(root, store, started) {
-  if (!started) return;
-  for (const f of instructionFilesForSweep(root)) {
-    const abs = path.join(root, f);
-    try { if (fs.statSync(abs).mtimeMs >= started - 1000) sweepFile(abs, store.envValues); } catch { /* gone */ }
-  }
-}
 
 export async function main([event]) {
   const raw = await readStdin();

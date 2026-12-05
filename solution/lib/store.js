@@ -204,6 +204,15 @@ export class Store {
     return path.join(this.dir, 'sessions', safe + '.json');
   }
   getSession(sessionId) { return readJson(this.sessionFile(sessionId), {}); }
+  // The sweep baseline: per knowledge file (keyed by a hash of its path) its mtime, size and line
+  // hashes. Hashes only, so it is written even when the store is read-only.
+  baselineFile(sessionId) { return this.sessionFile(sessionId).replace(/\.json$/, '.lines.json'); }
+  getBaseline(sessionId) { return readJson(this.baselineFile(sessionId), {}); }
+  setBaseline(sessionId, value) {
+    const text = JSON.stringify(value) + '\n';
+    this.assertClean(text);
+    atomicWrite(this.baselineFile(sessionId), text);
+  }
   setSession(sessionId, value) {
     this.safeWrite(this.sessionFile(sessionId), JSON.stringify(this.clean(value)) + '\n');
   }
@@ -245,15 +254,24 @@ export function writeIdentity(data, dir, project) {
   atomicWrite(identityFile(data, dir), text);
 }
 
-// Redact secrets in a knowledge file Claude wrote outside the guards (a shell redirect, say). The
-// safety net behind the PreToolUse checks; returns how many spans were removed.
-export function sweepFile(file, envValues) {
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return 0; }
-  const r = redact(text, { envValues });
-  if (!r.removed) return 0;
-  atomicWrite(file, r.text);
-  return r.removed;
+// A line's fingerprint for the sweep baseline: the person's own lines are known by these, never kept.
+export const lineHash = (line) => shortHash(String(line).replace(/\r$/, '').trim(), 10);
+
+// Redact secrets in a knowledge file, line by line, leaving alone the lines whose hash is in `keep`
+// (the lines the file had before Claude touched it: the person's own). keep = null sweeps every line.
+// Writes through a symlink. Returns { removed, text } or null when the file can't be read.
+export function sweepLines(file, envValues, keep = null) {
+  let real, text;
+  try { real = fs.realpathSync(file); text = fs.readFileSync(real, 'utf8'); } catch { return null; }
+  let removed = 0;
+  const out = text.split('\n').map((l) => {
+    if (!l.trim() || (keep && keep.has(lineHash(l)))) return l;
+    const r = redact(l, { envValues });
+    removed += r.removed;
+    return r.text;
+  }).join('\n');
+  if (removed) atomicWrite(real, out);
+  return { removed, text: removed ? out : text };
 }
 
 export function openStore(project, { env = process.env } = {}) {
