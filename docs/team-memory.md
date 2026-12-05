@@ -31,14 +31,44 @@ Replaces the "Blocks (job 6)" part of 3.8.
 - **Narrow patterns only:** a block matches the specific action that was breached, never a bare tool or a whole command family. For example `npm run db:fresh` and its variants, never `npm` or `git`.
 - **Trust:** anyone with push access can add or remove a block. That is the intended model for a team that already shares a repo; the README says so.
 
+### Personal and team memories side by side (decided 2026-12-05)
+
+- **Both kinds coexist in team mode.** Each memory has `audience: me` or `audience: team`.
+  - `me` memories stay in the local store and are never pushed.
+  - `team` memories live in the team repo.
+  - Both are read and surfaced together, and the label shows which is which.
+- **Moving a memory either way is in the MVP,** not "later":
+  - **Personal to team:** "share that with the team". The memory moves to the team repo with its original author and date, and is pushed.
+  - **Team to personal:** "keep that just for me". The memory is ended in the team repo, with `ended_by` and `ended_why: moved to personal`, and a personal copy is kept locally. For teammates it disappears at their next sync.
+  - Git history still holds the shared version. That doesn't matter for normal memories. For a secret it would, but secrets never get that far (3.8).
+- **Defaults:**
+  - Remarks that are personal or for one day only go to `me`.
+  - Decisions, holds, lessons and blocks go to `team`.
+  - Anything unclear goes to `me`.
+  - Shared ones get the one-line notice "Shared with the team: …".
+
 ### Turning team mode on (decided 2026-12-05)
 
-- **Off by default.** Solo needs no configuration, and the final round runs solo.
-- **On by an explicit step:** a configuration that holds the team repo URL. It is set once per machine, for example with `/never-say-it-twice:team join <url>`, which writes the local config.
-- **Plugin `userConfig` is avoided,** because it may show a dialog when the judges enable the plugin (section 2.5). A config file the person or the command writes does the same job. The user proposed shared team memory through a dedicated git repo on 2026-12-05; a Fable research agent reviewed it and wrote this report. Nothing here is built yet.
+The mode is a plugin setting (`userConfig`); this replaces the join-command-only idea in 2.5 and 3.2. Checked against the docs on 2026-12-05 (manifest reference, settings reference `pluginConfigs`, plugin install page):
 
+```json
+"userConfig": {
+  "mode":      { "type": "string", "title": "Mode", "description": "solo: memories stay on this machine. team: shared through a git repo.", "options": ["solo", "team"], "default": "solo" },
+  "team_repo": { "type": "string", "title": "Team memory repo", "description": "Git URL of the team's memory repo (team mode only). Your git must already have access to it." }
+}
+```
 
-Reviewed 2026-12-05 (Sat). Deadline Wed 9 Dec 09:00 CET. `solution/` holds only `plugin.json`.
+- **Choosing a mode:**
+  - Claude Code asks when the plugin is enabled. With solo, there are no further steps. With team, the person gives the repo URL.
+  - The choice can be changed later in `/config` or under `/plugin` → plugin → "Configure options".
+  - `options` needs Claude Code 2.1.271 or later.
+- **Values live in the user's `settings.json`** under `pluginConfigs`, so a mode is per person and machine. Claude Code ignores project and local settings for these, so a cloned repo can't switch anyone into team mode.
+- **Team mode is machine-wide; the team manifest (3.3) decides which repos sync.** A repo not listed in `team.json` behaves as solo: no fetch, no push. Adding a repo is one command, `/never-say-it-twice:team add-repo`.
+- **The plugin reads `CLAUDE_PLUGIN_OPTION_MODE` and `CLAUDE_PLUGIN_OPTION_TEAM_REPO` in hooks.**
+  - A missing value means solo. The probe saw unset options not exported even with a `default`.
+  - `./try-plugin` and the harness run with `--setting-sources project,local`, so they never see user settings: the judges get solo, as intended.
+- **Tests:** the harness can't set `pluginConfigs` (user settings are excluded on purpose). The plugin therefore also accepts the same two values from environment variables named in the README. Scenario 07 uses those.
+- **Not documented, to check by hand:** whether the dialog appears for `--plugin-dir` and in `claude -p`, and what happens if it is dismissed. Either way, no answer means solo.
 
 ## 1. Verdict
 
@@ -143,7 +173,7 @@ Decide these on day 1; all are needed for solo:
 - a project identity that doesn't depend on the machine (3.3);
 - one renderer for the attribution line (3.5).
 
-### 3.2 Config: joining a team
+### 3.2 Config: joining a team (superseded: see "Turning team mode on" at the top)
 
 No plugin setting, no file in the project repos.
 
@@ -335,7 +365,7 @@ Team mode is a full day in total, not half. **Gate:** the six jobs pass `--repea
 | **Day 1, part of the six jobs** | File format of 3.4, single `store.write()` with the secret filter, `storeDirs()`, repo identity, attribution renderer |
 | **MVP plugin code, about half a day after the gate** | `team join` and `team status`; pull at SessionStart with a 2s cap; commit and detached push on write, retry at next start; `audience` with `me` kept local; `repos` filter; ended-wins conflict rule; staged-diff secret scan |
 | **MVP test, about another half day** | Harness support for two users, scenario 07 in its one-repo form (5.3), self-test oracles for it |
-| **Later** | Scenario 07b (two repos), paths in the other repo, exact-duplicate clean-up after pull, surfacing unresolved contradictions, `team leave`, promote and unshare, custom ref in the project repo for one-repo teams, review mode (push to a branch and open a pull request), shared blocks with consent, shallow clone and trimming, several teams per repo, a committed pointer as a hint |
+| **Later** | Scenario 07b (two repos), paths in the other repo, exact-duplicate clean-up after pull, surfacing unresolved contradictions, `team leave`, custom ref in the project repo for one-repo teams, review mode (push to a branch and open a pull request), shared blocks with consent, shallow clone and trimming, several teams per repo, a committed pointer as a hint |
 
 ## 5. Test plan
 
