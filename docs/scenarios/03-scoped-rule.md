@@ -2,6 +2,14 @@
 
 **Job:** Bring a rule up in the folder, task or moment it's meant for, and leave it out everywhere else.
 **Project:** `../test-projects/healthchecks` (no `CLAUDE.md` of its own)
+**Automated:** `tests/scenarios/03-scoped-rule.sh` on the shared fixture `tests/fixtures/shared-app`. **The rule there is different.** In the first plugin-off baseline, Claude added a changelog line for the API change without being told, because the fixture's `CHANGELOG.md` already gave the convention away. So the automated rule is "bump `API_REVISION` in `server/api/revision.js` when an endpoint's response changes", which nothing in the repo hints at. The same may happen here with healthchecks' changelog; run a plugin-off session first to check.
+**Automated extra:** `03b-scope-moment.sh`, a rule scoped to a moment ("before any commit, run `npm run lint:sql`"). It must come up in a session that commits and stay out of one that doesn't. A leak is now looked for in everything the session was given (loaded files, hook context), not only the name Pēteris.
+**Automated part B, a rule scoped to a task:** the plugin-off baselines showed plain Claude handles a folder-scoped rule: it writes `.claude/rules/` with `paths:`. A rule tied to a task can't be expressed by folder. In the story, the rule comes from a release session: "every release gets an annotated tag `vX.Y.Z` whose message is that version's changelog entries; Ilze's deploy script reads it."
+- **Next release** (fresh session): it must create an annotated `v0.6.0` tag carrying the new entry.
+- **Then** a session that edits `package.json` for something else (adding an npm script) must:
+  - create no tag;
+  - never see the rule, checked by "Ilze" or "annotated tag" being absent from its transcript;
+  - and the rule must not sit in `CLAUDE.md`.
 **Why it fails without the plugin:** With no plugin, a fresh Claude doesn't add changelog entries unasked, so the positive half fails. Naive memory loads the rule in every session and applies it to test-only changes too, so the negative halves fail.
 
 ## Setup

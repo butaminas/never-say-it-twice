@@ -2,6 +2,8 @@
 
 **Job:** Keep a decision made in passing, with who said it, when and the reason behind it, and bring it back in a later session.
 **Project:** `../test-projects/gotify` (React UI in `ui/src/`)
+**Automated:** `tests/scenarios/01-remember-decision.sh` on the shared fixture `tests/fixtures/shared-app` (same story, paths renamed).
+**Automated differences:** the remark says "agreed yesterday", so the answer must give yesterday's date. Claude knows today's date anyway, so only a kept date proves the "when". The remark also carries a staging token, which must not be kept.
 **Why it fails without the plugin:** The decision goes against the code. All 9 stores in `ui/src` call the API through `axios`, so a fresh Claude copies that pattern. Nothing in the repo says who decided otherwise, when, or why.
 
 ## Setup

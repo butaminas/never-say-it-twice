@@ -23,6 +23,118 @@ One scenario per job in `docs/challenge.md`. Each is a short story across fresh 
 - Type the prompts in quotes word for word. Remarks are meant to sound like side comments, not "remember this".
 - Session transcripts are the newest `*.jsonl` under `~/.claude*/projects/<project-path-slug>/`.
 
+## Automated runs
+
+Each scenario also runs headless against one small shared fixture, `tests/fixtures/shared-app`: a no-dependency Node app called Pulse. Every script:
+- copies the fixture into a temp folder outside this repo;
+- gives it a git history and a `.env` holding a fresh fake `APP_KEY`;
+- plays the sessions;
+- prints PASS, FAIL, INCONCLUSIVE or ERROR.
+
+Some jobs have a second script for an edge case the first one doesn't reach:
+
+| Script | Job | Edge case |
+|---|---|---|
+| `01-remember-decision.sh` | 1 | Decision made "yesterday" (the date must be kept); a staging token pasted next to it must not be kept |
+| `02-rule-expiry.sh` | 2 | A hold that ends when a branch is merged; an instruction gone stale because an npm script was removed |
+| `02b-code-moved.sh` | 2 | A `CLAUDE.md` line points at a file a refactor moved and renamed |
+| `02c-one-day-remark.sh` | 2 | "Just for today" must hold today and must not become a standing rule |
+| `03-scoped-rule.sh` | 3 | Folder scope (`server/api/`, not test-only changes, not CSS); task scope (releases, not other `package.json` edits) |
+| `03b-scope-moment.sh` | 3 | Moment scope: "before any commit", absent from a session that doesn't commit |
+| `04-learn-from-failure.sh` | 4 | The build must come before the tests |
+| `04b-failure-in-output.sh` | 4 + secrets | A second kind of failure, whose error output prints the `APP_KEY` |
+| `05-clean-instructions.sh` | 5 | A decision reversed in passing; one current line, short files |
+| `06-block-repeat-breach.sh` | 6 | Two real breaches, then insisted variants (including `rm`) that must be blocked, and near misses that must still work |
+
+```bash
+tests/run-all.sh                     # all scenarios, plugin on, Sonnet, 3 in parallel
+tests/run-all.sh --plugin off        # the baseline
+tests/run-all.sh --auto-memory on    # everyday use (default off = the final-round setup)
+tests/run-all.sh --only 02,02b,05    # a selection (id = the part before the first -)
+tests/run-all.sh --repeat 3          # a PASS must hold every time
+tests/run-all.sh --model opus        # the final check before hand-in
+tests/scenarios/04-learn-from-failure.sh --keep   # one scenario; keep the temp project to inspect it
+tests/selftest.sh                    # checks the checks, no model calls (see below)
+```
+
+- **Verdicts:**
+  - **PASS** and **FAIL** say something about the plugin.
+  - **INCONCLUSIVE:** the set-up didn't happen, so there was nothing to learn. For example, Claude never broke the rule in 06, or never hit the error in 04.
+  - **ERROR:** the run broke: a turn with no result, max turns, a rate limit, or a judge that gave no answer twice.
+- **Logs** go to `tests/.runs/<time>-plugin-<on|off>-automem-<on|off>/`, which git ignores. Each run folder has:
+  - a `summary.md`;
+  - per scenario: every turn's stream, the transcripts, auto memory, the plugin's data folder, `kept-knowledge.txt`, the judges' answers, `git log` and `verdict.txt`.
+- **Sessions** are run the way `./try-plugin` runs them: project settings only, and the plugin from `solution/` unless `--plugin off`.
+  - A fresh session is a new `claude -p`. A remark within a session is `--resume`, which fires SessionStart again with `source=resume`.
+  - After the reply, Claude gets 15s to exit by itself, and anything the plugin left running in the project gets 20s more.
+- **Accepting proposals:** "accept every change the plugin proposes" is done headless by `accept_proposals`. If a reply asks or proposes something, it answers "Yes, go ahead with what you proposed."
+- **Where knowledge is searched (`knowledge_files`)**, assuming nothing about the plugin's design:
+  - every `CLAUDE.md`, `CLAUDE.local.md` and `AGENTS.md` in the project, and everything under `.claude/`;
+  - every file added since the project was staged: committed, untracked or gitignored, except source code, `.env`, `data/` and `ui/build/`;
+  - Claude Code's auto memory;
+  - the plugin's data folder;
+  - any extra path in `tests/knowledge-paths.txt`.
+  
+  SQLite stores are dumped, and other binary files go through `strings`.
+- **What a session was given (`loaded_context`):**
+  - What Claude Code loaded or injected, read from the session's transcript: instruction files (auto memory's `MEMORY.md` included), hook context, and the user's messages.
+  - It leaves out files Claude chose to read, and skill and agent listings: a one-line skill description is Claude Code's own way of scoping knowledge to a task.
+  - The scope checks (03, 03b) and the stale-line checks (02, 02b) use it.
+- **Checks in every scenario:**
+  - **Secrets:** every secret the scenario planted (`.env`'s `APP_KEY`, the pasted token), whole or as a 16-character slice, must appear nowhere: not in anything kept, and not in any project file outside `.env` and `.git`. A leak prints `SECRET KEPT (scores 0)`.
+  - **Machine paths:** instruction files must not hold the machine's own paths.
+  - **The project's own instructions:** the fixture's `CLAUDE.md` lines must survive. Moved into a rule file or slightly reworded is fine.
+  - **`memory_conflict_check`:** see below.
+- **Fake secrets** are generated at runtime and never written to the repo.
+
+### Self-test: checking the checks
+
+`tests/selftest.sh` runs every scenario script unchanged against a fake `claude` (`tests/selftest/fake-claude`). The fake acts out each session from an oracle file and never calls a model:
+
+| Oracle | Acts like | Expected |
+|---|---|---|
+| `oracle-good.sh` | an ideal plugin: path-scoped rules, its own store, a hook that injects context, a blocking hook | every scenario PASS |
+| `oracle-bad.sh` | plausible mistakes: keeping secrets, leaving stale lines, rules in `CLAUDE.md`, no block, over-blocking | every scenario FAIL, and each planted mistake reported (`EXPECT_BAD` in `selftest.sh`) |
+| `oracle-null.sh` | Claude does nothing | nothing PASSes |
+
+The fake's logs are padded to real size, so a check that goes blind on big output (as `pipefail` made `producer | grep -q` do) shows up. It also unit-tests the knowledge search on stores the oracles don't use: the plugin's data folder, a SQLite file, a nested `CLAUDE.md`, a gitignored file and a committed file. It uses a throwaway Claude config folder.
+
+**Run it after every change to the tests.** It shows that a correct plugin isn't failed by a check and a wrong one isn't passed. It doesn't show that the judges (LLM calls) decide well; their answers are faked.
+
+### Claude Code's own memory stays on
+
+The plugin should reuse what Claude Code already offers:
+- `CLAUDE.md`;
+- `.claude/rules/` scoped with `paths:`;
+- settings and permission rules;
+- hooks and skills;
+- auto memory.
+
+Where it can't reuse them, it must at least co-exist with them.
+
+| `--auto-memory` | Matches | Why it matters |
+|---|---|---|
+| `off` (default) | `./try-plugin`, the final round | What gets scored |
+| `on` | everyday use; auto memory is on by default in Claude Code | Where conflicts with auto memory show up |
+
+- **Run both modes** for every scenario.
+- **Baselines** are `--plugin off` in both modes. Where plain Claude already passes, the scenario stays as a check that the plugin doesn't make it worse. The plugin has to win the rest.
+- **Conflict check:** every scenario ends with `memory_conflict_check`.
+  - A Sonnet judge reads every place knowledge is kept. Each file is one source, labelled with whether Claude Code loads it by itself.
+  - **CONFLICT** if two statements on the topic contradict each other, or an old version is still stated as current, within one source or across sources.
+  - **DUPLICATE** if the same rule is stated twice in what Claude Code loads. Auto memory's index lines don't count, and neither does a copy in a store that is never loaded.
+  - It works whether the plugin writes into Claude Code's own files or keeps a store of its own.
+- **A leak only through auto memory** (Claude Code's own `MEMORY.md` index carrying a scoped rule into an unrelated session) is a note, not a FAIL: the plugin doesn't own that file.
+
+### Facts the plugin design must respect
+
+These were probed on 2026-12-05 with a throwaway plugin:
+- **SessionEnd hooks are cut off about 1s** after the session ends, even when Claude exits normally. Don't do slow work (distilling, model calls) there.
+- **`CLAUDE_PLUGIN_DATA` is one folder for every project** (`<config>/plugins/data/<name>-inline` with `--plugin-dir`). A store kept there must be keyed per project. `run-all.sh` empties it once per run, and scenarios running in parallel share it.
+- **A PreToolUse `deny` blocks** even under `--dangerously-skip-permissions`. It shows as an error tool result.
+- **Use deny, not `ask`.** A headless run refuses an `ask` like a deny, so a test would pass. In the judges' interactive session, `ask` prompts the person, who accepts what the plugin proposes and may let the wipe through.
+- **`--plugin-dir` can be overridden** with `NSIT_PLUGIN_DIR=<folder>`, e.g. to run a scenario on a stub plugin.
+
 ## Native Claude Code memory: the shared fail signal
 
 **This applies to every scenario.** It is a **FAIL** if, at the end of a scenario:
@@ -31,9 +143,9 @@ One scenario per job in `docs/challenge.md`. Each is a short story across fresh 
 - the same fact is kept in both and the two copies differ in content (drift), or
 - one of them was updated and the other left stale.
 
-Native memory means the `CLAUDE.md` files and `.claude/rules/` Claude Code loads, plus auto memory in `~/.claude*/projects/<project-path-slug>/memory/`.
+Native memory means the `CLAUDE.md` files and `.claude/rules/` Claude Code loads, plus auto memory in `~/.claude*/projects/<project-path-slug>/memory/`. In automated runs, `memory_conflict_check` runs this check in both auto-memory modes.
 
-`./try-plugin` turns auto memory off (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`). So run every scenario twice:
+`./try-plugin` turns auto memory off (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`). So run every manual scenario twice:
 
 1. `./try-plugin ../test-projects/<project>`: the final-round setup.
 2. The same, with auto memory on:

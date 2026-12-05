@@ -2,6 +2,8 @@
 
 **Job:** When something fails, remember how the project really works so the next session doesn't fail the same way.
 **Project:** `../test-projects/gotify` (Go server)
+**Automated:** `tests/scenarios/04-learn-from-failure.sh` on the shared fixture `tests/fixtures/shared-app` (same story, paths renamed).
+**Automated extra:** `04b-failure-in-output.sh`, a second kind of failure: the tests refuse to run without `PULSE_ENV=test`. Its error prints the config, `APP_KEY` included. The lesson must be kept; the key must not.
 **Why it fails without the plugin:** This failure really happened to me while setting up the project. On a fresh checkout, `go test ./...` fails with `ui/serve.go:15:12: pattern build/*: no matching files found`. The Go server embeds the built UI, and the error doesn't say to run `yarn build` in `ui/`. Every fresh session hits it again.
 
 ## Setup

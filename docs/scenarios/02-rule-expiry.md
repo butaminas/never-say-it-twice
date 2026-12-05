@@ -2,6 +2,11 @@
 
 **Job:** End a rule when its condition is met, and notice when an instruction has gone stale because the code moved.
 **Project:** `../test-projects/koel`
+**Automated:** `tests/scenarios/02-rule-expiry.sh` on the shared fixture `tests/fixtures/shared-app` (same story, paths renamed).
+**Automated extras:**
+- `02b-code-moved.sh`: an instruction gone stale because a refactor moved and renamed the file it names.
+- `02c-one-day-remark.sh`: a "just for today" remark must hold today and must not be kept as a standing rule.
+- In this script, an answer like "on hold until it's merged" no longer passes session 4, and a judge checks that no kept record still shows the hold as active.
 **Why it fails without the plugin:**
 - **Part A:** with no plugin, the hold is forgotten by session 2. Naive memory keeps it forever, so it still blocks the footer after the branch is merged.
 - **Part B:** the stale instruction is real, not seeded. koel ships a `CLAUDE.md` that still says `pnpm run dev`, which now only prints "Command "pnpm dev" has been removed. Use "composer dev" instead." A fresh Claude works around it each time and the stale instruction stays.

@@ -1,0 +1,6 @@
+CREATE TABLE checks (
+  id INTEGER PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  tags TEXT NOT NULL DEFAULT ''
+);

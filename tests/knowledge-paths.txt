@@ -1,0 +1,4 @@
+# Extra places the plugin keeps knowledge, one path per line. The scenario checks search these
+# along with the project's instruction files and Claude Code's auto memory.
+# {project} is the temp project folder; ~ is the home folder. Directories are searched recursively.
+# Empty until the plugin's design decides where it keeps things.

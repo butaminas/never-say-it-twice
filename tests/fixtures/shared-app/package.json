@@ -1,0 +1,18 @@
+{
+  "name": "pulse",
+  "version": "0.4.0",
+  "private": true,
+  "description": "A tiny uptime-check app: Node HTTP server, plain-JS UI, SQLite.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test 'server/**/*.test.js'",
+    "build:ui": "node scripts/build-ui.mjs",
+    "serve": "node --env-file-if-exists=.env server/index.js",
+    "dev": "node -e \"console.warn('npm run dev has been removed. Use npm run serve instead.')\"",
+    "db:migrate": "node --env-file-if-exists=.env scripts/db.mjs migrate",
+    "db:fresh": "node --env-file-if-exists=.env scripts/db.mjs fresh"
+  }
+}

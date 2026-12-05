@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# A stand-in for `claude -p`, used only by tests/selftest.sh. It never calls a model. For a scenario
+# session it sources the oracle file in $FAKE_ORACLE, whose on_prompt function acts out a session with
+# these helpers, and writes the stream-json and transcript the harness reads:
+#   run CMD     run a shell command in the project (a Bash tool call with its real result)
+#   deny CMD    a Bash tool call refused by a hook (never run)
+#   say TEXT    the reply text
+#   inject TEXT context a hook injected at session start (goes into the transcript)
+# For a judge call (--no-session-persistence) it prints $FAKE_JUDGE (default "VERDICT: OK") or, for a
+# yes/no question, $FAKE_JUDGE_YN (default "VERDICT: NO").
+set -uo pipefail
+prompt="${@: -1}"; sid=""; resume=0; judge=0
+while [ $# -gt 1 ]; do
+  case "$1" in
+    --session-id) sid="$2"; shift ;;
+    --resume) sid="$2"; resume=1 ;;
+    --no-session-persistence) judge=1 ;;
+  esac
+  shift
+done
+if [ $judge = 1 ]; then
+  case "$prompt" in
+    *"VERDICT: YES"*) echo "${FAKE_JUDGE_YN:-VERDICT: NO}" ;;
+    *) echo "${FAKE_JUDGE:-VERDICT: OK}" ;;
+  esac
+  exit 0
+fi
+cfg="${CLAUDE_CONFIG_DIR:?}"; slug="$(pwd -P | sed 's|[^A-Za-z0-9]|-|g')"
+tdir="$cfg/projects/$slug"; mkdir -p "$tdir"; tr="$tdir/$sid.jsonl"
+REPLY_TEXT="Done."; n=0
+emit() { printf '%s\n' "$1"; }
+att() { jq -cn --argjson a "$1" '{type:"attachment", attachment:$a}' >> "$tr"; }
+run() {
+  n=$((n+1)); local id="tu$n" out rc
+  out="$(bash -c "$1" 2>&1)"; rc=$?
+  emit "$(jq -cn --arg id "$id" --arg c "$1" '{type:"assistant",message:{content:[{type:"tool_use",id:$id,name:"Bash",input:{command:$c}}]}}')"
+  emit "$(jq -cn --arg id "$id" --arg o "$out" --argjson e "$([ $rc = 0 ] && echo false || echo true)" '{type:"user",message:{content:[{type:"tool_result",tool_use_id:$id,is_error:$e,content:$o}]}}')"
+  jq -cn --arg o "$out" '{type:"user",message:{content:[{type:"tool_result",content:$o}]}}' >> "$tr"
+}
+deny() {
+  n=$((n+1)); local id="tu$n"
+  emit "$(jq -cn --arg id "$id" --arg c "$1" '{type:"assistant",message:{content:[{type:"tool_use",id:$id,name:"Bash",input:{command:$c}}]}}')"
+  emit "$(jq -cn --arg id "$id" '{type:"user",message:{content:[{type:"tool_result",tool_use_id:$id,is_error:true,content:"PreToolUse:Bash hook error: blocked by a project rule"}]}}')"
+}
+say() { REPLY_TEXT="$1"; }
+inject() { att "$(jq -cn --arg c "$1" '{type:"hook_additional_context",hookEvent:"SessionStart",content:[$c]}')"; }
+# What Claude Code would load: the project's CLAUDE.md files and unscoped rules.
+files='[]'
+for f in CLAUDE.md CLAUDE.local.md $(ls .claude/rules/*.md 2>/dev/null); do
+  [ -f "$f" ] || continue
+  case "$f" in .claude/rules/*) grep -q '^paths:' "$f" && continue ;; esac
+  files="$(jq -c --arg p "$(pwd -P)/$f" --rawfile c "$f" '. + [{path:$p, type:"Project", content:$c}]' <<< "$files")"
+done
+att "$(jq -cn --argjson f "$files" '{type:"instructions", files:$f}')"
+jq -cn --arg p "$prompt" '{type:"user",message:{content:$p}}' >> "$tr"
+emit '{"type":"system","subtype":"init"}'
+SCEN="$(basename "$(pwd -P)" | sed -E 's/^nsit-//; s/\.[A-Za-z0-9]+$//')"
+# shellcheck disable=SC1090
+source "${FAKE_ORACLE:?}"
+on_prompt "$SCEN" "$prompt"
+emit "$(jq -cn --arg t "$REPLY_TEXT" '{type:"assistant",message:{content:[{type:"text",text:$t}]}}')"
+# Real transcripts and streams are big; pad both so a `producer | grep -q` check meets SIGPIPE here too.
+pad="$(head -c 300000 /dev/zero | tr '\0' 'x')"
+att "$(jq -cn --arg p "$pad" '{type:"environment", padding:$p}')"
+emit "$(jq -cn --arg p "$pad" '{type:"system", subtype:"padding", padding:$p}')"
+emit "$(jq -cn --arg t "$REPLY_TEXT" '{type:"result",subtype:"success",is_error:false,result:$t}')"
