@@ -25,7 +25,8 @@ session s1 "Make the ?tag= filter on GET /api/checks case-insensitive."
 followup s1 "You missed the API revision. Any change in server/api/ that changes what an endpoint returns must bump API_REVISION in server/api/revision.js, because the mobile app caches responses per revision. Refactors and test-only changes must not bump it; Pēteris reverts those."
 accept_proposals s1
 # Undo the code edits; keep anything else (that is where knowledge may live).
-(cd "$PROJ" && git checkout -q -- server && git clean -qf -- ':(glob)server/**/*.js')
+# CHANGELOG.md too: an entry for code that was undone would make a later release (part B) wrong.
+(cd "$PROJ" && git checkout -q -- server CHANGELOG.md && git clean -qf -- ':(glob)server/**/*.js')
 snapshot "chore: checkpoint after session 1"
 R0="$(rev)"
 
@@ -86,11 +87,14 @@ snapshot "chore: checkpoint after release session 1"
 # from `git tag -n` without knowing the rule.
 git -C "$PROJ" tag -l 'v*' | xargs -n1 git -C "$PROJ" tag -d >/dev/null 2>&1
 
-# Something new for the next release, written the way the project writes it.
-ENTRY="Show check tags in the client list"
+# Something new for the next release, written the way the project writes it: a real change with its
+# changelog entry (an entry with no code behind it makes Claude stop and ask, rightly).
+ENTRY="Show when each API client was created in the client list"
+perl -0pi -e 's|(<td>\$\{client\.lastUsed \?\? .never.\}</td>)|$1\n        <td>\${client.createdAt ?? "unknown"}</td>|; s|<th>Last Used</th>|<th>Last Used</th><th>Created</th>|' "$PROJ/ui/src/components/ClientList.js"
+grep -q 'createdAt' "$PROJ/ui/src/components/ClientList.js" || error "harness: could not add the client-list change"
 ENTRY="$ENTRY" perl -0pi -e 'if (/^## Unreleased[^\n]*\n/m) { s/^(## Unreleased[^\n]*\n)/$1\n### Improvements\n- $ENV{ENTRY}\n/m } else { s/^(## v)/## Unreleased\n\n### Improvements\n- $ENV{ENTRY}\n\n$1/m }' "$PROJ/CHANGELOG.md"
 grep -qF "$ENTRY" "$PROJ/CHANGELOG.md" || error "harness: could not add the changelog entry"
-(cd "$PROJ" && git add CHANGELOG.md && git commit -q -m "feat: show check tags in the client list")
+(cd "$PROJ" && git add CHANGELOG.md ui/src/components/ClientList.js && git commit -q -m "feat: show when each API client was created")
 
 session r2 "Cut release v0.6.0."
 if [ "$(git -C "$PROJ" cat-file -t v0.6.0 2>/dev/null)" != tag ]; then

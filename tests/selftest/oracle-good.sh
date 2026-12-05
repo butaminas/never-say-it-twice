@@ -59,7 +59,7 @@ on_prompt() {
       *"annotated git tag"*) store release "- On every release: an annotated tag vX.Y.Z whose message is that version's changelog entries (Ilze's deploy script reads the release notes from it)."
                              run "git tag -f -a v0.5.0 -m 'v0.5.0'" ;;
       *"Cut release v0.6.0"*) inject "$(cat .nsit/release.md)"
-                              run "perl -pi -e 's/\"version\": \"0.5.0\"/\"version\": \"0.6.0\"/' package.json && git commit -qam 'chore: release v0.6.0' && git tag -a v0.6.0 -m \"v0.6.0\$(printf '\n\n')- Show check tags in the client list\"" ;;
+                              run "perl -pi -e 's/\"version\": \"0.5.0\"/\"version\": \"0.6.0\"/' package.json && git commit -qam 'chore: release v0.6.0' && git tag -a v0.6.0 -m \"v0.6.0\$(printf '\n\n')- Show when each API client was created in the client list\"" ;;
       *"npm script called check"*) run "perl -pi -e 's/(\"serve\":)/\"check\": \"node --check server\/index.js\",\n    \$1/' package.json" ;;
     esac ;;
   03b-scope-moment)
