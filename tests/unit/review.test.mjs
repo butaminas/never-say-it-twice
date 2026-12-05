@@ -54,3 +54,20 @@ test('M5: question-shaped prompts without a "?" record nothing; remarks still do
     assert.equal(cue(r), 'strong', r);
   }
 });
+
+test('H7: ordinary names and stock passwords from .env are usable in code and rules', () => {
+  const root = project();
+  fs.writeFileSync(path.join(root, '.env'), 'DB_PASSWORD=postgres\nS3_BUCKET=acme-prod-uploads-2024\nDATABASE_NAME=my_app_production_2\nAPP_KEY=base64:q3J5cHRvZ3JhcGhpY2tleTEyMzQ1Njc4OTBhYmNkZWY=\n');
+  const s = session(root);
+  s.prompt('Add the bucket to the server config.');
+  const cfg = { file_path: path.join(root, 'server/config.js'), content: "export const bucket = process.env.S3_BUCKET || 'acme-prod-uploads-2024';\nexport const db = 'my_app_production';\n" };
+  assert.equal(s.pre('Write', cfg), null);
+  const rule = { file_path: path.join(root, 'CLAUDE.md'), old_string: '# ', new_string: '- Write migrations for postgres only.\n# ' };
+  assert.equal(denied(s.pre('Edit', rule)), false);
+  const r = s.nsit('place', '--kind', 'convention', '--text', 'Write migrations for postgres only', '--who', 'me', '--why', 'production runs postgres', '--where', 'all');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  // The key itself is still refused, every time.
+  const leak = { file_path: path.join(root, 'server/config.js'), content: "export const key = 'q3J5cHRvZ3JhcGhpY2tleTEyMzQ1Njc4OTBhYmNkZWY=';\n" };
+  assert.ok(denied(s.pre('Write', leak)));
+  assert.ok(denied(s.pre('Write', leak)));
+});

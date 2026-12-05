@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { findSecrets, redact, envSecrets, looksRandom, parseEnv, secretName, secretEnvName } from '../../solution/lib/secrets.js';
+import { findSecrets, redact, envSecrets, looksRandom, parseEnv, secretName, secretEnvName, strongValue, firmValue } from '../../solution/lib/secrets.js';
 import { tmpdir } from './helpers.mjs';
 
 const appKey = 'base64:' + crypto.randomBytes(32).toString('base64');
@@ -135,18 +135,29 @@ test('every secret shape the scenarios use is caught whole and by any 12-charact
   }
 });
 
-test('weak .env values: matched as a word in knowledge, not in code', () => {
+test('weak .env values: matched as a word in knowledge, not in code; stock defaults not at all', () => {
   const dir = tmpdir();
   fs.mkdirSync(path.join(dir, 'server'));
-  fs.writeFileSync(path.join(dir, '.env'), 'DB_PASSWORD=postgres\nAUTH_URL=http://localhost:3000/auth/callback\nSESSION_COOKIE_NAME=app_session\nSSH_KEY_PATH=~/.ssh/id_ed25519\nAUTHOR_NAME=Jonas Jonaitis\n');
+  fs.writeFileSync(path.join(dir, '.env'), 'DB_PASSWORD=supersecret\nREDIS_PASSWORD=postgres\nAUTH_URL=http://localhost:3000/auth/callback\nSESSION_COOKIE_NAME=app_session\nSSH_KEY_PATH=~/.ssh/id_ed25519\nAUTHOR_NAME=Jonas Jonaitis\n');
   fs.writeFileSync(path.join(dir, 'server/.env'), 'MAIL_PASS="hunter2hunter2" # dev only\n');
   const env = envSecrets(dir);
   const values = env.map((e) => e.value).sort();
-  assert.deepEqual(values, ['hunter2hunter2', 'postgres']);
-  assert.ok(redact('the db password is postgres', { envValues: env }).removed > 0);
-  assert.equal(redact('postgresql is fine; postgres_url too', { envValues: env }).removed, 0);
-  assert.equal(findSecrets('const db = "postgres"', { envValues: env, scope: 'code' }).length, 0);
+  assert.deepEqual(values, ['hunter2hunter2', 'supersecret']);
+  assert.ok(redact('the db password is supersecret', { envValues: env }).removed > 0);
+  assert.equal(redact('supersecrets are fine; supersecret_url too', { envValues: env }).removed, 0);
+  assert.equal(redact('The database is postgres 16.', { envValues: env }).removed, 0);
+  assert.equal(findSecrets('const db = "supersecret"', { envValues: env, scope: 'code' }).length, 0);
   assert.equal(redact('dev server is http://localhost:3000/api/checks', { envValues: env }).removed, 0);
+});
+
+test('H7: names are not strong; random and base64 values are firm', () => {
+  for (const [v, key] of [['acme-prod-uploads-2024', 'S3_BUCKET'], ['my_app_production_2', 'DATABASE'], ['frontend-app-2026-12', 'APP'], ['eu-central-1-prod-01', 'AWS_REGION'], ['AcmeDashboard2026Site', 'APP_NAME']]) {
+    assert.equal(strongValue(v, key), false, v);
+  }
+  assert.equal(strongValue('Summer2024Holiday!', 'MAIL_PASSWORD'), true);
+  assert.equal(firmValue('Summer2024Holiday!'), false);
+  assert.equal(firmValue('base64:q3J5cHRvZ3JhcGhpY2tleTEyMzQ1Njc4OTBhYmNkZWY='), true);
+  assert.equal(firmValue('sk_live_9fQ2xLmA7bR3tK8vN1pZ4cW6'), true);
 });
 
 test('secret names', () => {

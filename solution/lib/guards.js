@@ -64,9 +64,15 @@ export function checkWrite({ tool, input, cwd, root, data, envValues, transcript
 
   // 1. Secret: firm, every time.
   if (kind === 'other') {
-    const strong = envValues.filter((e) => typeof e === 'string' || e.strong);
-    if (findSecrets(newText(tool, input), { envValues: strong, envOnly: true }).length) {
+    const text = newText(tool, input);
+    const firm = envValues.filter((e) => typeof e === 'string' || e.firm);
+    if (findSecrets(text, { envValues: firm, envOnly: true }).length) {
       return { out: deny(`${P}the new text holds a value from the project's .env file, so nothing was written to ${label}. Read it from the environment instead (name the variable).`) };
+    }
+    const soft = envValues.filter((e) => typeof e !== 'string' && e.strong && !e.firm);
+    if (soft.length && findSecrets(text, { envValues: soft, envOnly: true }).length) {
+      const key = `x:envval:${shortHash(label + '\0' + text.length, 12)}`;
+      if (!refused.includes(key)) return { out: deny(`${P}the new text holds a value that is also in the project's .env file, so nothing was written to ${label}. Read it from the environment instead (name the variable). If it isn't a secret here, make the same edit again and it will go through.`), keys: [key] };
     }
     return { out: null };
   }

@@ -67,6 +67,8 @@ export function entropy(s) {
   return h;
 }
 
+// A segment made of words (CamelCase or acronyms) and short digit groups: a name, not a key.
+const CAMEL = /^(?:[A-Z]?[a-z]{2,}|[A-Z]{2,}(?![a-z])|\d{1,4})+$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Does this token look like a random secret rather than a word, a path, a UUID or an identifier?
@@ -77,6 +79,7 @@ export function looksRandom(token) {
   if (/^(\/|~\/|\.\.?\/)/.test(token) && (token.match(/\//g) || []).length >= 2) return false; // an absolute path
   if (/^[A-Za-z_][A-Za-z0-9_]*=\d+$/.test(t)) return false; // NAME=number
   const segs = t.split(/[-_/.+=]+/).filter(Boolean);
+  if (segs.every((x) => CAMEL.test(x))) return false; // words and years: AcmeDashboard2026Site, APIKeyV2
   const core = segs.filter((x) => !/^[A-Za-z]+$/.test(x) && !/^\d+$/.test(x)).join('');
   const words = segs.filter((x) => /^(?:[A-Z]?[a-z]{2,}|[A-Z]{3,})$/.test(x)).length;
   if (core.length < 16 && (words >= 2 || segs.every((x) => x.length < 12))) return false;
@@ -88,13 +91,20 @@ export function looksRandom(token) {
   return upper && lower && t.length >= 24 && h >= 3.5;
 }
 
-// A strong .env value: one that can't be an ordinary word, wherever it shows up.
-export function strongValue(v) {
-  if (/^base64:/.test(v) || looksRandom(v)) return true;
-  if (v.length < 16 || /[\s/.:]/.test(v)) return false;
-  const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((re) => re.test(v)).length;
-  return classes >= 3;
+// A strong .env value: one that can't be an ordinary word, wherever it shows up. Random-looking or
+// base64: values are *firm* (refused every time); a long value mixing lower case, upper case and
+// digits is strong too (separators don't count: acme-prod-uploads-2024 is a name, not a key), unless
+// its name says it is a name (S3_BUCKET, APP_REGION).
+const NAME_LIKE = /_(?:NAME|BUCKET|REGION|HOST|HOSTNAME|ENV|ENVIRONMENT|URL|URI|PATH|DIR|DOMAIN|ZONE|PROJECT|DATABASE|DB|USER|USERNAME|QUEUE|TOPIC|CHANNEL|TABLE|SCHEMA|INDEX|PREFIX|LABEL|TAG|VERSION)$/i;
+export function firmValue(v) { return /^base64:/.test(v) || looksRandom(v); }
+export function strongValue(v, key = '') {
+  if (firmValue(v)) return true;
+  if (v.length < 16 || /[\s/.:]/.test(v) || NAME_LIKE.test(key)) return false;
+  return [/[a-z]/, /[A-Z]/, /[0-9]/].every((re) => re.test(v));
 }
+
+// Stock development defaults (DB_PASSWORD=postgres): ordinary words in any project, never tracked.
+const STOCK = new Set(['postgres', 'postgresql', 'mysql', 'mariadb', 'mongodb', 'redis', 'sqlite', 'root', 'admin', 'administrator', 'password', 'secret', 'changeme', 'localhost', 'database', 'homestead', 'laravel', 'sail', 'guest', 'testing', 'example', 'development', 'production', 'staging', 'docker', 'default']);
 
 function credentialLike(v) {
   if (/^(true|false|null|none|required|optional|enabled|disabled|undefined)$/i.test(v)) return false;
@@ -154,8 +164,8 @@ export function envSecrets(root) {
     let text;
     try { text = fs.readFileSync(path.join(root, f), 'utf8'); } catch { continue; }
     for (const { key, value } of parseEnv(text)) {
-      if (value.length < 8) continue;
-      const strong = strongValue(value);
+      if (value.length < 8 || STOCK.has(value.toLowerCase())) continue;
+      const strong = strongValue(value, key);
       if (!strong && !secretEnvName(key)) continue;
       if (!strong && /^[a-z][a-z0-9+.-]*:\/\/[^\s:@]+$/i.test(value)) continue; // a URL without credentials
       add(value, strong);
@@ -163,7 +173,7 @@ export function envSecrets(root) {
       if (bare !== value && bare.length >= 8) add(bare, true);
     }
   }
-  const list = [...values].map(([value, strong]) => ({ value, strong }));
+  const list = [...values].map(([value, strong]) => ({ value, strong, firm: strong && firmValue(value) }));
   envCache.set(root, { stamp, values: list });
   return list;
 }
