@@ -10,7 +10,15 @@ import { place, resolveWho, resolveWhen, Refusal } from './place.js';
 import { provenanceLines } from './native.js';
 import { findSecrets } from './secrets.js';
 import { PROV, rulePart, normLine } from './text.js';
-import { parseUntil, conditionMet } from './rules.js';
+import { parseUntil, conditionMet, taskWords } from './rules.js';
+import { commands as shellCommands } from './shell.js';
+
+// A program name that resolves: a path to a file, or a name found on PATH.
+function onPath(prog) {
+  if (!prog || !/^[\w./+-]+$/.test(prog)) return false;
+  if (prog.includes('/')) return fs.existsSync(prog);
+  return String(process.env.PATH || '').split(path.delimiter).some((d) => { try { return fs.statSync(path.join(d, prog)).isFile(); } catch { return false; } });
+}
 import { splitGlobs, validGlob } from './glob.js';
 
 const HELP = `nsit: project memory for Claude Code (never-say-it-twice)
@@ -105,7 +113,7 @@ const commands = {
     if (bad) throw new Refusal(2, `nsit remember: --paths '${bad}' is not a glob I can read. Use folder/**, a file, or {a,b} with both braces.`);
     const said = resolveWhen(opt.when ?? 'today');
     if (!said) throw new Refusal(2, `nsit remember: --when '${opt.when}' is not a day I can resolve. Use today, yesterday, 'N days ago', a weekday name, or YYYY-MM-DD.`);
-    const fields = [opt.text, opt.who, opt.why, opt.until, opt.paths, opt.task, opt.before, opt.run, opt.trigger, opt.written].filter((x) => typeof x === 'string');
+    const fields = [opt.text, opt.who, opt.why, opt.until, opt.paths, opt.task, opt.also, opt.before, opt.run, opt.trigger, opt.written].filter((x) => typeof x === 'string');
     if (findSecrets(fields.join('\n'), { envValues: store.envValues }).length) {
       throw new Refusal(3, 'nsit remember: the text holds what looks like a secret (a key, token or .env value). Run it again without the value; name the variable instead.');
     }
@@ -124,8 +132,17 @@ const commands = {
         : ` I can't tell when "${opt.until}" is over, so it stays until: nsit end <id> --why '…'.`;
       if (conditionMet(meta, { root: project.root })) throw new Refusal(2, `nsit remember: "${opt.until}" is already the case, so the hold would end at once. Check the condition (a branch name as git knows it, a day still to come).`);
     }
-    if (kind === 'task') { meta.task = opt.task; if (typeof opt.trigger === 'string') meta.trigger = opt.trigger; }
-    if (kind === 'moment') { meta.before = opt.before; meta.run = opt.run; }
+    if (kind === 'task') {
+      if (!taskWords(opt.task).length) throw new Refusal(2, `nsit remember: --task '${opt.task}' has no word I can match a request against. Name the task as people ask for it, e.g. --task 'cut a release' --also 'ship, publish a version'.`);
+      meta.task = opt.task;
+      if (typeof opt.trigger === 'string') meta.trigger = opt.trigger;
+      if (typeof opt.also === 'string') meta.also = opt.also;
+    }
+    if (kind === 'moment') {
+      const prog = shellCommands(String(opt.before))[0]?.argv[0] || '';
+      if (!onPath(prog)) throw new Refusal(2, `nsit remember: --before '${opt.before}' doesn't start with a program I can find, so the rule could never fire. Give the command itself, e.g. --before 'git commit'.`);
+      meta.before = opt.before; meta.run = opt.run;
+    }
     if (kind === 'block') {
       meta.run = typeof opt.run === 'string' ? list(opt.run) : [];
       meta.paths = typeof opt.paths === 'string' ? splitGlobs(opt.paths) : [];

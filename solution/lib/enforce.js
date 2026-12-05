@@ -5,7 +5,7 @@ import path from 'node:path';
 import { attribution } from './render.js';
 import { whoami } from './project.js';
 import { shortHash } from './store.js';
-import { conditionMet, holdFor, bashWrites, triggerIndex, chainedBefore, runsCommand, taskMatches, runsBlocked, hitsPath } from './rules.js';
+import { conditionMet, holdFor, bashWrites, triggerIndex, chainedBefore, runsCommand, taskMatches, runsBlocked, hitsPath, leaves, canonical } from './rules.js';
 import { rel as relPath } from './native.js';
 import { tokens, statements } from './text.js';
 import { commands } from './shell.js';
@@ -82,7 +82,8 @@ export function checkMoment({ rules, root, command, session, turnKey }) {
     const { before, run } = m.meta;
     if (!before || !run || triggerIndex(command, before) < 0) continue;
     if (chainedBefore(command, run, before, root)) continue;
-    if ((session.moments || {})[m.meta.id]) continue;
+    const ran = (session.moments || {})[m.meta.id];
+    if (ran === true || (Array.isArray(ran) && leaves(run, root).every((x) => ran.includes(x)))) continue;
     const key = `m:${turnKey}:${m.meta.id}`;
     const n = (session.refused || []).filter((k) => k === key).length;
     if (n >= 2) continue;
@@ -94,12 +95,19 @@ export function checkMoment({ rules, root, command, session, turnKey }) {
   return null;
 }
 
+// `git tag -l`, `git tag --contains x`, a bare `git tag`: listing, not doing the task.
+const READ_FLAGS = new Set(['-l', '--list', '-d', '--delete', '-v', '--verify', '--contains', '--no-contains', '--points-at', '--merged', '--no-merged', '-n', '--help', '-h', '--dry-run']);
+function readOnlyForm(argv, trigger) {
+  const rest = canonical(argv).slice(canonical(commands(trigger)[0]?.argv || []).length);
+  return !rest.length || rest.some((x) => READ_FLAGS.has(x));
+}
+
 // A task rule with trigger commands (e.g. `git tag`): the first trigger in a session that wasn't told
 // about the rule is held back once, with the rule.
 export function checkTaskTrigger({ rules, root, command, session }) {
   for (const t of rules.task) {
     const triggers = String(t.meta.trigger || '').split(',').map((s) => s.trim()).filter(Boolean);
-    if (!triggers.some((tr) => triggerIndex(command, tr) >= 0)) continue;
+    if (!triggers.some((tr) => { const i = triggerIndex(command, tr); return i >= 0 && !readOnlyForm(commands(command)[i]?.argv || [], tr); })) continue;
     const key = `task:${t.meta.id}`;
     if ((session.told || []).includes(t.meta.id) || (session.refused || []).includes(key)) continue;
     return { out: denyOut(`${P}this project has a rule for ${t.meta.task}: ${said(t, root)}. If this command follows it, run it again; otherwise change it first.`), keys: [key] };
@@ -157,24 +165,57 @@ export function asksUnblock(prompt) {
 }
 export const UNBLOCK_LINE = `${P}the person asked to lift a block. nsit list --kind block shows the blocks; lift the one they mean with nsit end <id> --why '<their words>'.`;
 
+// The words of a held path someone would use for it: the last one or two named segments, skipping
+// generic folder names (src, components, ui); a file by its whole name or its name without extension.
+const GENERIC = new Set(['src', 'lib', 'app', 'apps', 'ui', 'web', 'server', 'client', 'api', 'components', 'component', 'pages', 'views', 'utils', 'util', 'common', 'shared', 'core', 'test', 'tests', 'spec', 'docs', 'doc', 'public', 'assets', 'styles', 'packages', 'internal', 'pkg', 'cmd', 'resources', 'config', 'scripts', 'stores', 'models', 'services']);
+function holdWords(glob) {
+  const segs = glob.split('/').filter((x) => x && !/[*?[{]/.test(x)).slice(-2);
+  const out = [];
+  for (const seg of segs) {
+    const low = seg.toLowerCase();
+    if (low.includes('.')) { out.push(low); const base = low.replace(/\.[^.]+$/, ''); if (base.length >= 6 && !GENERIC.has(base) && base !== 'package' && base !== 'index') out.push(base); }
+    else if (!GENERIC.has(low) && low.length >= 3) out.push(low.replace(/[^a-z0-9]/g, ''));
+  }
+  return out;
+}
+
 const LIST_Q = /\b(?:on hold|hold(?:ing)? off|held|remember(?:ed)?|recorded|rules?|conventions?|decisions?|agreed)\b/i;
 
-export function promptLines({ rules, root, prompt }) {
+export function promptLines({ rules, root, prompt, store = null, now = new Date() }) {
   const lines = [], told = [];
-  const said_ = statements(prompt).join(' ');
   for (const t of rules.task) {
-    if (taskMatches(said_, t.meta.task)) {
+    if (taskMatches(prompt, t.meta.task, t.meta.also)) {
       lines.push(`${P}this project has a rule for ${t.meta.task}: ${said(t, root)}. Follow it in this task.`);
       told.push(t.meta.id);
     }
   }
-  const words = tokens(prompt);
+  const flat = String(prompt).toLowerCase().replace(/[^a-z0-9.]+/g, '');
+  const words = new Set(String(prompt).toLowerCase().split(/[^a-z0-9.]+/).filter(Boolean));
   for (const h of rules.hold) {
-    const pathWords = new Set((h.meta.paths || []).flatMap((g) => g.split(/[/*.{},]+/)).filter((w) => w.length >= 4).map((w) => [...tokens(w)][0]).filter(Boolean));
-    if ([...pathWords].some((w) => words.has(w))) lines.push(holdNote(h, root, (h.meta.paths || []).join(', ')));
+    if ((h.meta.paths || []).some((g) => holdWords(g).some((w) => (w.includes('.') ? words.has(w) || flat.includes(w) : words.has(w) || flat.includes(w) && w.length >= 8)))) {
+      lines.push(holdNote(h, root, (h.meta.paths || []).join(', ')));
+    }
   }
-  if (/\?\s*$/.test(prompt.trim()) && LIST_Q.test(prompt) && (rules.hold.length + rules.moment.length + rules.task.length)) {
-    lines.push(`${P}\`nsit list\` shows the holds and the task and moment rules this project keeps (\`nsit list --all\` includes ended ones).`);
+  // Asked what is on hold or what the rules are: say it here, with what ended lately, rather than
+  // leave Claude to look (it searches the docs and misses what the plugin keeps).
+  if (/\?\s*$/.test(prompt.trim()) && LIST_Q.test(prompt)) {
+    const kept = [...rules.hold, ...rules.block, ...rules.task, ...rules.moment];
+    const recent = [];
+    if (store) {
+      try {
+        for (const m of store.list({ status: 'ended', kind: ['hold', 'block'] })) {
+          if (m.meta.ended_at && now - new Date(m.meta.ended_at) < 14 * 864e5) recent.push(m);
+        }
+      } catch { /* none */ }
+    }
+    if (kept.length || recent.length) {
+      const what = (m) => m.meta.kind === 'hold' ? `until ${String(m.meta.until).replace(/^\s*(?:until|till)\s+/i, '')}` : m.meta.kind === 'task' ? `for ${m.meta.task}` : m.meta.kind === 'moment' ? `before \`${m.meta.before}\`` : 'blocked';
+      const rows = [
+        ...kept.slice(0, 12).map((m) => `- in force (${m.meta.kind}, ${what(m)}): ${said(m, root)}`),
+        ...recent.slice(-5).map((m) => `- ended ${String(m.meta.ended_at).slice(0, 10)} (${m.meta.ended_why || 'lifted'}): "${m.body.split('\n')[0]}"`),
+      ];
+      lines.push(`${P}what this project keeps outside its instruction files (holds, blocks, task and moment rules):\n${rows.join('\n')}\nAnswer from this together with the instruction files; say plainly which are in force and which have ended.`);
+    }
   }
   return { lines, told };
 }
@@ -187,10 +228,13 @@ export function momentBookkeeping({ rules, root, command, cur }) {
     const { before, run } = m.meta;
     if (!before || !run) continue;
     cur.moments = cur.moments || {};
-    const ranRun = commands(command).some((c) => runsCommand(c.argv.join(' '), run, root));
     const ranBefore = triggerIndex(command, before) >= 0;
-    if (ranBefore) delete cur.moments[m.meta.id];
-    else if (ranRun) cur.moments[m.meta.id] = true;
+    if (ranBefore) { delete cur.moments[m.meta.id]; continue; }
+    const want = leaves(run, root);
+    const now = new Set(leaves(command, root));
+    const had = Array.isArray(cur.moments[m.meta.id]) ? cur.moments[m.meta.id] : [];
+    const got = want.filter((x) => now.has(x) || had.includes(x));
+    if (got.length) cur.moments[m.meta.id] = got;
   }
 }
 

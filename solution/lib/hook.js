@@ -114,7 +114,7 @@ const handlers = {
     let rules = null;
     try { rules = refresh(store, project.root); } catch { /* none */ }
     if (rules) {
-      const r = promptLines({ rules, root: project.root, prompt });
+      const r = promptLines({ rules, root: project.root, prompt, store });
       lines.push(...r.lines);
       if (rules.block.length && asksUnblock(prompt)) lines.push(UNBLOCK_LINE);
       if (r.told.length && sid && !store.readOnly) {
@@ -148,7 +148,8 @@ const handlers = {
       const command = String(ti.command || '');
       const d = checkBash({ command, envValues: store.guardValues, data });
       if (d) return d;
-      if (NSIT_SAFE.test(command)) {
+      // Recording is approved silently; ending a rule goes through the person's normal permission flow.
+      if (NSIT_SAFE.test(command) && !/^\s*nsit\s+end\b/.test(command)) {
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'never-say-it-twice: recording command' } };
       }
       const bl = checkBlock({ rules, root, cwd: ctx.cwd, command, session, turnKey });
@@ -213,6 +214,7 @@ const handlers = {
       if (turn && recorded) turn.recorded = true;
       if (turn && inProject) turn.recorded_project = true;
       if (turn && edited) noteEdit(turn);
+      if (edited && cur.moments) cur.moments = {}; // a precondition that ran before the change doesn't cover it
       if (turn && tool === 'Bash' && !edited) noteSuccess(turn, c);
       if (tool === 'Bash' && rules && rules.moment.length) momentBookkeeping({ rules, root: project.root, command: c, cur });
     });

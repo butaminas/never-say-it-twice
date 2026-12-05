@@ -86,8 +86,8 @@ export function scriptName(argv) {
   const first = rest.find((a) => !a.startsWith('-'));
   if (!first) return null;
   if (first === 'run' || first === 'run-script') {
-    const name = rest[rest.indexOf(first) + 1];
-    return name && !name.startsWith('-') ? name : null;
+    const name = rest.slice(rest.indexOf(first) + 1).find((x) => !x.startsWith('-'));
+    return name || null;
   }
   if (['test', 't', 'start', 'stop', 'restart'].includes(first)) return first === 't' ? 'test' : first;
   if (path.basename(argv[0]) !== 'npm' && !PM_BUILTINS.has(first)) return first;

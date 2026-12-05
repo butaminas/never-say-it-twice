@@ -93,10 +93,15 @@ test('a task rule reaches the prompts that ask for the task, and its trigger, an
   assert.equal(s2.pre('Bash', { command: 'git tag v9.9.9' }), null, 'once');
 });
 
-test('asking what is on hold points at nsit list', () => {
+test('asking what is on hold answers with what is in force and what ended lately', () => {
   const root = project();
   const s = session(root);
-  s.prompt('Leave docs alone until friday.');
+  s.prompt('Leave docs alone until friday, and the README for today.');
   s.nsit('remember', '--kind', 'hold', '--text', 'Leave docs alone', '--who', 'me', '--why', 'none', '--until', 'until friday', '--paths', 'docs/**');
-  assert.match(ctx(s.prompt('Is there anything I asked you to hold off on in this project?')), /nsit list/);
+  const r = s.nsit('remember', '--kind', 'hold', '--text', 'Leave the README alone', '--who', 'me', '--why', 'none', '--until', 'end of today', '--paths', 'README.md');
+  s.nsit('end', r.stdout.match(/\d{8}-[0-9a-f]{6}/)[0], '--why', 'they said go ahead');
+  const out = ctx(s.prompt('Is there anything I asked you to hold off on in this project?'));
+  assert.match(out, /in force \(hold, until friday\): "Leave docs alone"/);
+  assert.match(out, /ended \d{4}-\d{2}-\d{2} \(they said go ahead\): "Leave the README alone"/);
+  assert.equal(ctx(s.prompt('Fix the typo in the docs index.')).includes('in force'), false);
 });

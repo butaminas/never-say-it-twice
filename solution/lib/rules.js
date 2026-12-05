@@ -7,9 +7,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git } from './git.js';
 import { matches } from './glob.js';
-import { commands, expand, normalise } from './shell.js';
+import { commands, expand, normalise, scriptName } from './shell.js';
 import { localDate } from './render.js';
-import { tokens } from './text.js';
+import { tokens, STOP } from './text.js';
 
 // --- conditions ---------------------------------------------------------------------------------
 
@@ -282,6 +282,7 @@ export function canonical(argv) {
     return [a[0], ...a.slice(i)];
   }
   argv = a;
+  if (['npm', 'pnpm', 'yarn', 'bun'].includes(argv[0])) return argv.filter((x, i) => i === 0 || !/^(?:-s|--silent|-q|--quiet|--loglevel=\w+)$/.test(x));
   if (argv[0] !== 'git') return argv;
   const out = ['git'];
   for (let i = 1; i < argv.length; i++) {
@@ -298,34 +299,63 @@ const startsWith = (argv, prefix) => prefix.length > 0 && prefix.every((w, i) =>
 export function triggerIndex(line, before) {
   const want = canonical(commands(before)[0]?.argv || []);
   if (!want.length) return -1;
-  return commands(line).findIndex((c) => startsWith(canonical(c.argv), want));
+  return commands(heredocs(line).text).findIndex((c) => !c.argv.includes('--dry-run') && startsWith(canonical(c.argv), want));
+}
+
+// The simple commands a precondition comes down to (a script's body, expanded), as canonical text.
+export function leaves(run, root) {
+  const all = expand(run, root);
+  const out = all.filter((c, i) => !(all[i + 1] && all[i + 1].viaScript && scriptName(c.argv) === all[i + 1].viaScript));
+  return [...new Set(out.map((c) => canonical(c.argv).join(' ')))];
 }
 
 // Does command `a` run `b`? Same words, or the same script body (npm run x vs node scripts/x.mjs).
+// Does command line `a` run all of `b`? Same words, or every simple command `b` comes down to.
 export function runsCommand(a, b, root) {
   if (normalise(a) === normalise(b)) return true;
-  const inner = (line) => new Set(expand(line, root).map((c) => canonical(c.argv).join(' ')));
-  const A = inner(a), B = inner(b);
-  for (const x of B) if (A.has(x)) return true;
-  return false;
+  const A = new Set(leaves(a, root));
+  const B = leaves(b, root);
+  return B.length > 0 && B.every((x) => A.has(x));
 }
 
 // Does the line run the precondition before the trigger (`npm run lint && git commit …`)?
+// Only `&&` counts: with `;` or `||` the trigger runs whether or not the precondition passed.
 export function chainedBefore(line, run, before, root) {
-  const cs = commands(line);
+  const cs = commands(heredocs(line).text);
   const at = triggerIndex(line, before);
   if (at <= 0) return false;
-  return cs.slice(0, at).some((c) => runsCommand(c.argv.join(' '), run, root));
+  if (cs.slice(1, at + 1).some((c) => c.op !== '&&')) return false;
+  return runsCommand(cs.slice(0, at).map((c) => c.argv.join(' ')).join(' && '), run, root);
 }
 
 // --- tasks ----------------------------------------------------------------------------------------
 
 // Does the person's prompt name the kind of task a task rule is for?
-export function taskMatches(prompt, task) {
-  const want = tokens(task);
-  const have = tokens(prompt);
-  for (const t of want) if (t.length >= 4 && have.has(t)) return true;
-  return false;
+// A word's stem, enough to match "shipping"/"ship", "merging"/"merge", "releases"/"released".
+export function stem(w) {
+  let x = w.toLowerCase();
+  if (x.length > 4 && x.endsWith('ing')) x = x.slice(0, -3);
+  else if (x.length > 3 && x.endsWith('ed')) x = x.slice(0, -2);
+  else if (x.length > 3 && x.endsWith('es') && /(?:ss|sh|ch|x|z)es$/.test(x)) x = x.slice(0, -2);
+  else if (x.length > 2 && x.endsWith('s') && !x.endsWith('ss')) x = x.slice(0, -1);
+  if (x.length > 3 && /([bdgklmnprt])\1$/.test(x)) x = x.slice(0, -1); // shipp → ship, cutt → cut
+  if (x.length > 3 && x.endsWith('e')) x = x.slice(0, -1);
+  return x;
+}
+
+const WORD_STOP = new Set([...STOP].filter((w) => !['new', 'add', 'make', 'get', 'use', 'up', 'out', 'down', 'off'].includes(w)));
+export function taskWords(text) {
+  return String(text).toLowerCase().replace(/[`'’]/g, '').split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !WORD_STOP.has(w) && !/^\d+$/.test(w)).map(stem);
+}
+
+// Does the person's prompt name the kind of task a task rule is for? Every word of the task (or of
+// one of its other wordings, --also) must be in the prompt; "hot fix" also matches "hotfix".
+export function taskMatches(prompt, task, also = '') {
+  const words = String(prompt).toLowerCase().replace(/[`'’]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+  const have = new Set(words.map(stem));
+  for (let i = 0; i + 1 < words.length; i++) have.add(stem(words[i] + words[i + 1]));
+  const phrases = [task, ...String(also || '').split(',')].map(taskWords).filter((w) => w.length);
+  return phrases.some((want) => want.every((w) => have.has(w)));
 }
 
 // --- blocks ---------------------------------------------------------------------------------------

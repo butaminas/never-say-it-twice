@@ -43,12 +43,14 @@ Line format: `- <rule> — <who>, <YYYY-MM-DD>: <why>`
 
 ```
 nsit remember --kind hold --text '…' --who '…' --when '…' --why '…' --until '<what ends it>' --paths '<folder>/**'
-nsit remember --kind task --text '…' --who '…' --why '…' --task '<the kind of task, in the words people use>' --trigger '<command that does it, e.g. git tag>'
+nsit remember --kind task --text '…' --who '…' --why '…' --task '<the kind of task, in the words people use>' --also '<other ways people ask for it, comma-separated>' --trigger '<command that does it, e.g. git tag>'
 nsit remember --kind moment --text '…' --who '…' --why '…' --before '<command, e.g. git commit>' --run '<command that must run first>'
 ```
 
 - `--until`: what ends it, in plain words, with the branch name as git knows it ("the new-header branch is merged") or the day ("end of today", "until friday").
 - `--paths`: the files or folders it covers (globs, comma-separated; a single file is fine).
+- `--task`, `--also`: a request gets the rule when it has every word of `--task` or of one `--also` wording ("cut a release" / "ship, publish a version, tag a version").
+- `--before`: the command itself (`git commit`, not "any commit"); `--run` may chain steps with `&&`, and all of them must run.
 
 Don't also write these to `CLAUDE.md`: there they would never end and would load everywhere.
 When the person lifts a hold or drops a rule: `nsit end <id> --why '…'` (`nsit list` shows the ids).

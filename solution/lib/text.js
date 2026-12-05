@@ -66,7 +66,7 @@ export const WHY = /^\s*(?:why\b|how come\b|who decided\b|what(?:'s| is) the rea
 
 // --- topics ---------------------------------------------------------------------------------------
 
-const STOP = new Set(('a an the and or but if then else of to in on at by for from with without into over under as is are was were be been being it its this that these those there here we you i they he she them our your my me us not no do does did done dont can could should would will shall may might must have has had having just only also very more most some any all each every one two so than too out up down off about like e g eg etc via per use uses used using make makes made add adds added new get gets when where what which who why how yes ok please thanks now here').split(' '));
+export const STOP = new Set(('a an the and or but if then else of to in on at by for from with without into over under as is are was were be been being it its this that these those there here we you i they he she them our your my me us not no do does did done dont can could should would will shall may might must have has had having just only also very more most some any all each every one two so than too out up down off about like e g eg etc via per use uses used using make makes made add adds added new get gets when where what which who why how yes ok please thanks now here').split(' '));
 
 const TOKEN_MEMO = new Map(); // one hook compares the same lines many times; the sets are never changed
 export function tokens(text) {
