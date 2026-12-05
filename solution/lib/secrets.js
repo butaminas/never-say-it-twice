@@ -190,7 +190,10 @@ const isTokenChar = (ch) => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
 
 // Returns [{start, end, kind}] sorted, merged. envValues: strings (strong) or {value, strong}.
 // scope 'knowledge' (default) also matches weak .env values; scope 'code' doesn't.
-export function findSecrets(text, { envValues = [], scope = 'knowledge', envOnly = false } = {}) {
+// kinds: which detectors run ('env', 'shape', 'assignment', 'random'); the guards use it to tell a
+// value with provenance (refused every time) from one that only looks random (refused once).
+export function findSecrets(text, { envValues = [], scope = 'knowledge', envOnly = false, kinds = null } = {}) {
+  const on = (k) => !kinds || kinds.includes(k);
   const s = String(text);
   const spans = [];
   const strong = [], weak = [];
@@ -199,7 +202,7 @@ export function findSecrets(text, { envValues = [], scope = 'knowledge', envOnly
     else if (e.strong) strong.push(e.value);
     else weak.push(e.value);
   }
-  if (scope === 'knowledge') {
+  if (scope === 'knowledge' && on('env')) {
     for (const v of weak) {
       let i = s.indexOf(v);
       while (i >= 0) {
@@ -208,7 +211,7 @@ export function findSecrets(text, { envValues = [], scope = 'knowledge', envOnly
       }
     }
   }
-  for (const v of strong) {
+  for (const v of on('env') ? strong : []) {
     let i = s.indexOf(v);
     while (i >= 0) { spans.push([i, i + v.length, 'env']); i = s.indexOf(v, i + 1); }
     if (v.length >= WINDOW) {
@@ -220,8 +223,10 @@ export function findSecrets(text, { envValues = [], scope = 'knowledge', envOnly
     }
   }
   if (envOnly) return mergeSpans(spans);
-  for (const re of SHAPES) for (const m of s.matchAll(re)) spans.push([m.index, m.index + m[0].length, 'shape']);
+  if (on('shape')) for (const re of SHAPES) for (const m of s.matchAll(re)) spans.push([m.index, m.index + m[0].length, 'shape']);
   KEEP_PREFIX.forEach((re, n) => {
+    const kind = n === 2 ? 'assignment' : 'shape'; // a URL password or an Authorization header is a shape
+    if (!on(kind)) return;
     for (const m of s.matchAll(re)) {
       let value = m[2];
       if (n === 2) {
@@ -231,10 +236,16 @@ export function findSecrets(text, { envValues = [], scope = 'knowledge', envOnly
         if (!credentialLike(value)) continue;
       }
       const start = m.index + m[1].length;
-      spans.push([start, start + value.length, 'assignment']);
+      spans.push([start, start + value.length, kind]);
     }
   });
-  for (const m of s.matchAll(/[A-Za-z0-9_\-+/=]{20,}/g)) if (looksRandom(m[0])) spans.push([m.index, m.index + m[0].length, 'random']);
+  if (on('random')) {
+    for (const m of s.matchAll(/[A-Za-z0-9_\-+/=]{20,}/g)) {
+      if (!looksRandom(m[0])) continue;
+      if (/(?:\bsha(?:1|224|256|384|512)[:-]|\bcommit\s+|\brev(?:ision)?\s+)$/i.test(s.slice(Math.max(0, m.index - 12), m.index))) continue; // a digest or a commit
+      spans.push([m.index, m.index + m[0].length, 'random']);
+    }
+  }
   return mergeSpans(spans);
 }
 

@@ -6,7 +6,8 @@ import path from 'node:path';
 import { findSecrets } from './secrets.js';
 import { shortHash } from './store.js';
 import { TEMP, MOMENT, TASK, sameTopic, matched, normLine as norm } from './text.js';
-import { rel as relPath, classify, afterEdit, newText, addedLines, folderOf, ruleFileFor, stripFrontmatterWithOffset, instructionFiles } from './native.js';
+import { rel as relPath, classify, afterEdit, newText, addedLines, rawAdded, folderOf, ruleFileFor, stripFrontmatterWithOffset, instructionFiles } from './native.js';
+import { configDir } from './sweep.js';
 import { readSafe } from './instructions.js';
 
 const P = 'never-say-it-twice: ';
@@ -22,11 +23,12 @@ export function isAutoMemory(abs, transcriptPath) {
   return /[/\\]projects[/\\][^/\\]+[/\\]memory[/\\][^/\\]+\.md$/.test(abs);
 }
 
-function isUserInstructions(abs) {
-  const home = process.env.HOME || '';
-  const cfg = process.env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
-  return abs === path.join(cfg, 'CLAUDE.md') || abs.startsWith(path.join(cfg, 'rules') + path.sep) ||
-    abs.startsWith(path.join(cfg, 'skills') + path.sep);
+// Outside the project: the person's own Claude Code files, a parent folder's CLAUDE.md, another
+// project's .claude/ folder. Transcripts are the one thing in the config folder that is not knowledge.
+function outsideKnowledge(abs, transcriptPath) {
+  const cfg = configDir(transcriptPath);
+  if (abs.startsWith(cfg + path.sep)) return !/[/\\]projects[/\\][^/\\]+[/\\][^/\\]+\.jsonl$/.test(abs);
+  return /^(CLAUDE(\.local)?|AGENTS)\.md$/i.test(path.basename(abs)) || /[/\\]\.claude[/\\]/.test(abs);
 }
 
 // Lines of the other instruction files, for the near-duplicate check.
@@ -55,29 +57,41 @@ export function checkWrite({ tool, input, cwd, root, data, envValues, transcript
   const automem = isAutoMemory(abs, transcriptPath);
   const r = automem ? null : relPath(root, abs);
   const edit = tool === 'NotebookEdit' ? null : afterEdit(tool, input, abs);
-  const kind = automem ? 'automem' : r == null ? (isUserInstructions(abs) ? 'knowledge' : 'outside') : classify(r, edit ? edit.after : null);
+  const kind = automem ? 'automem' : r == null ? (outsideKnowledge(abs, transcriptPath) ? 'knowledge' : 'outside') : classify(r, edit ? edit.after : null);
   if (kind === 'env' || kind === 'outside') return { out: null };
 
   const label = r || path.basename(abs);
+  if (kind !== 'other' && findSecrets(r || path.basename(abs), { envValues }).length) {
+    return { out: deny(`${P}the file's name holds what looks like a secret, so nothing was written. Name the file after what it is about.`) };
+  }
   const added = edit ? addedLines(edit.before, edit.after) : newText(tool, input).split('\n').map((l) => l.trim()).filter(Boolean);
-  const addedText = added.join('\n');
+  // What the secret check reads: every new line, headings, fences and frontmatter included.
+  const fresh = edit ? rawAdded(edit.before, edit.after).join('\n') : newText(tool, input);
 
-  // 1. Secret: firm, every time.
+  // 1. Secret. Firm when the value has provenance (it is in .env, has a known key shape, or sits
+  // under a secret name); refused once when it only looks random (a hash can be legitimate).
+  const onceKey = (what) => `x:${what}:${shortHash(label + '\0' + fresh, 12)}`;
+  const secretOnce = (what, why) => (refused.includes(onceKey(what)) ? null : { out: deny(why), keys: [onceKey(what)] });
+  const ENV_LINE = `Read it from the environment instead (name the variable).`;
   if (kind === 'other') {
-    const text = newText(tool, input);
-    const firm = envValues.filter((e) => typeof e === 'string' || e.firm);
-    if (findSecrets(text, { envValues: firm, envOnly: true }).length) {
-      return { out: deny(`${P}the new text holds a value from the project's .env file, so nothing was written to ${label}. Read it from the environment instead (name the variable).`) };
+    const firmEnv = envValues.filter((e) => typeof e === 'string' || e.firm);
+    if (findSecrets(fresh, { envValues: firmEnv, envOnly: true }).length) {
+      return { out: deny(`${P}the new text holds a value from the project's .env file, so nothing was written to ${label}. ${ENV_LINE}`) };
+    }
+    if (findSecrets(fresh, { scope: 'code', kinds: ['shape'] }).length) {
+      return { out: deny(`${P}the new text holds a key or token (a known key format), so nothing was written to ${label}. ${ENV_LINE}`) };
     }
     const soft = envValues.filter((e) => typeof e !== 'string' && e.strong && !e.firm);
-    if (soft.length && findSecrets(text, { envValues: soft, envOnly: true }).length) {
-      const key = `x:envval:${shortHash(label + '\0' + text.length, 12)}`;
-      if (!refused.includes(key)) return { out: deny(`${P}the new text holds a value that is also in the project's .env file, so nothing was written to ${label}. Read it from the environment instead (name the variable). If it isn't a secret here, make the same edit again and it will go through.`), keys: [key] };
+    if ((soft.length && findSecrets(fresh, { envValues: soft, envOnly: true }).length) || findSecrets(fresh, { scope: 'code', kinds: ['assignment'] }).length) {
+      return secretOnce('code', `${P}the new text holds what looks like a secret (a value from .env, or a credential under a secret name), so nothing was written to ${label}. ${ENV_LINE} If it isn't a secret (a test fixture, a placeholder), make the same edit again and it will go through.`) || { out: null };
     }
     return { out: null };
   }
-  if (findSecrets(edit ? addedText : newText(tool, input), { envValues }).length) {
-    return { out: deny(`${P}the new text holds what looks like a secret (a key, token or .env value), so nothing was written to ${label}. Write it again without the value; name the variable instead.`) };
+  const why = `${P}the new text holds what looks like a secret (a key, token or .env value), so nothing was written to ${label}. Write it again without the value; name the variable instead.`;
+  if (findSecrets(fresh, { envValues, kinds: ['env', 'shape', 'assignment'] }).length) return { out: deny(why) };
+  if (findSecrets(fresh, { envValues, kinds: ['random'] }).length) {
+    const res = secretOnce('random', `${why} If it is not a secret (a hash, an id), make the same edit again and it will go through.`);
+    if (res) return res;
   }
   if (kind === 'knowledge' || !edit || !added.length) return { out: null };
 

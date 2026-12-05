@@ -7,10 +7,28 @@ import { PROV } from './text.js';
 
 const SKIP_TOP = new Set(['.git', 'node_modules', 'vendor', 'dist', 'build', '.claude', '.github', '.idea', '.vscode', 'coverage', 'tmp', 'target', '.next', '.venv', 'venv']);
 
+// The real path of a file that may not exist yet: the nearest existing ancestor resolved.
+export function realAbs(abs) {
+  let dir = abs; const rest = [];
+  while (true) {
+    try { return path.join(fs.realpathSync(dir), ...rest); } catch { /* not there yet */ }
+    const up = path.dirname(dir);
+    if (up === dir) return abs;
+    rest.unshift(path.basename(dir)); dir = up;
+  }
+}
+
+// The project-relative path of a file, or null outside the project. Symlinked paths count.
 export function rel(root, file, cwd = root) {
   const abs = path.resolve(cwd || root, file);
-  const r = path.relative(root, abs);
-  return r.startsWith('..') || path.isAbsolute(r) ? null : r.split(path.sep).join('/');
+  const inside = (r) => !(r.startsWith('..') || path.isAbsolute(r));
+  let r = path.relative(root, abs);
+  if (!inside(r)) {
+    let realRoot = root;
+    try { realRoot = fs.realpathSync(root); } catch { /* as is */ }
+    r = path.relative(realRoot, realAbs(abs));
+  }
+  return inside(r) ? r.split(path.sep).join('/') : null;
 }
 
 export function stripFrontmatter(text) {
@@ -24,13 +42,18 @@ export function stripFrontmatter(text) {
 //   knowledge skills, commands, agents (no paths of their own)
 //   env       .env files: Claude must be able to fix them
 //   other     everything else in the project
+const FOLD = process.platform === 'darwin' || process.platform === 'win32'; // case-insensitive file systems
 export function classify(relPath, afterText = null) {
-  const p = relPath;
-  if (/(^|\/)\.env(\.[^/]+)?$/.test(p)) return 'env';
-  if (p === 'CLAUDE.md' || p === 'CLAUDE.local.md' || p === 'AGENTS.md' || p === '.claude/CLAUDE.md') return 'always';
-  if (/^\.claude\/rules\/.+\.md$/.test(p)) return ruleFrontmatter(afterText ?? '').paths ? 'scoped' : 'always';
-  if (/(^|\/)(CLAUDE(\.local)?|AGENTS)\.md$/.test(p)) return 'scoped';
-  if (/^\.claude\/(skills|commands|agents)\//.test(p)) return 'knowledge';
+  const p = FOLD ? relPath.toLowerCase() : relPath;
+  const is = (name) => p === (FOLD ? name.toLowerCase() : name);
+  const re = (src) => new RegExp(src, FOLD ? 'i' : '');
+  if (/(^|\/)\.env(\.[^/]+)?$/i.test(p)) return 'env';
+  if (is('CLAUDE.md') || is('CLAUDE.local.md') || is('AGENTS.md') || is('.claude/CLAUDE.md')) return 'always';
+  if (re('^\\.claude/rules/.+\\.md$').test(p)) return ruleFrontmatter(afterText ?? '').paths ? 'scoped' : 'always';
+  if (re('(^|/)(CLAUDE(\\.local)?|AGENTS)\\.md$').test(p)) return 'scoped';
+  // Everything else Claude Code or another agent reads as instructions: skills, commands, agents,
+  // agent memory, settings, and other tools' instruction files.
+  if (/^\.claude\//i.test(p) || is('GEMINI.md') || is('.cursorrules') || is('.github/copilot-instructions.md') || re('^\\.cursor/rules/').test(p)) return 'knowledge';
   return 'other';
 }
 
@@ -61,6 +84,13 @@ export function newText(tool, input) {
   if (tool === 'MultiEdit') return (input.edits || []).map((e) => e.new_string ?? '').join('\n');
   if (tool === 'NotebookEdit') return String(input.new_source ?? '');
   return '';
+}
+
+// Every line of `after` that is not a line of `before`, frontmatter, headings and fences included:
+// what the secret check reads.
+export function rawAdded(before, after) {
+  const old = new Set(String(before).split(/\r?\n/).map((l) => l.trim()));
+  return String(after).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !old.has(l));
 }
 
 // Lines of `after` that are not lines of `before` (frontmatter, blanks and headings left out).

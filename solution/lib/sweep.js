@@ -40,13 +40,13 @@ function walk(dir, keep, out, depth) {
 const md = (n) => n.endsWith('.md');
 
 // Every file Claude Code reads as knowledge for this project: the project's instruction files,
-// everything under .claude/ but its settings, this project's auto memory, and the person's own
+// everything under .claude/, this project's auto memory, and the person's own
 // CLAUDE.md, rules, skills, agents and commands.
 export function knowledgeFiles(root, transcriptPath, env = process.env) {
   const out = new Set();
   for (const f of instructionFiles(root)) out.add(path.join(root, f));
   for (const f of ROOT_FILES) if (fs.existsSync(path.join(root, f))) out.add(path.join(root, f));
-  walk(path.join(root, '.claude'), (n) => !/^settings(\.local)?\.json$/.test(n), out, 4);
+  walk(path.join(root, '.claude'), () => true, out, 4);
   if (transcriptPath) walk(path.join(path.dirname(transcriptPath), 'memory'), md, out, 1);
   const cfg = configDir(transcriptPath, env);
   if (fs.existsSync(path.join(cfg, 'CLAUDE.md'))) out.add(path.join(cfg, 'CLAUDE.md'));

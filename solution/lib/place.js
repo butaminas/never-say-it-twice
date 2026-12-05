@@ -147,7 +147,7 @@ export function place(opt, { root, envValues = [], now = new Date() }) {
   if (!opt.why || opt.why === true) throw new Refusal(2, "nsit place: add --why '<the reason they gave>', or --why none if they gave none");
   const date = resolveWhen(opt.when ?? 'today', now);
   if (!date) throw new Refusal(2, `nsit place: --when '${opt.when}' is not a day I can resolve. Use today, yesterday, 'N days ago', a weekday name, or YYYY-MM-DD.`);
-  if (findSecrets([opt.text, opt.who, opt.why].join('\n'), { envValues }).length) {
+  if (findSecrets([opt.text, opt.who, opt.why, opt.where].filter((x) => typeof x === 'string').join('\n'), { envValues }).length) {
     throw new Refusal(3, 'nsit place: the text holds what looks like a secret (a key, token or .env value). Run it again without the value; name the variable instead.');
   }
   if (!opt['as-is']) {

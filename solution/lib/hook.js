@@ -186,7 +186,7 @@ const handlers = {
       if (isAutoMemory(abs, input.transcript_path)) recorded = true;
       else {
         const r = relPath(project.root, abs);
-        if (r && ['always', 'scoped', 'knowledge'].includes(classify(r, null))) { recorded = true; inProject = true; }
+        if (r && ['always', 'scoped', 'knowledge'].includes(classify(r, null)) && !/(^|\/)settings(\.local)?\.json$/.test(r)) { recorded = true; inProject = true; }
         else edited = true;
       }
     } else if (tool === 'Bash') {

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { project, session, denied } from './flow.mjs';
+import { project, session, denied, reasonOf } from './flow.mjs';
 import { cue } from '../../solution/lib/text.js';
 
 const memDir = (s) => path.join(path.dirname(s.base.transcript_path), 'memory');
@@ -145,4 +145,61 @@ test('H6: with no baseline (plugin enabled mid-session) nothing is swept, only n
   fs.rmSync(path.join(s.data, 'projects'), { recursive: true, force: true }); // no SessionStart record
   s.post('Bash', { command: 'true' });
   assert.match(read(cm), new RegExp(SHA));
+});
+
+const GHP = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
+const RAND = 'pulse_stg_' + '8c1f4e9a2b7d3c6e0f5a8b1d4c7e2f9a3b6d0c5e';
+
+test('H3: paths that used to skip the check: a parent CLAUDE.md, the config folder, case, a symlinked project', () => {
+  const root = withEnv(project());
+  const s = session(root);
+  s.prompt('x');
+  const cfg = path.dirname(path.dirname(path.dirname(s.base.transcript_path)));
+  const targets = [path.join(root, '..', 'CLAUDE.md'), path.join(cfg, 'agents', 'a.md'), path.join(cfg, 'commands', 'c.md')];
+  if (process.platform === 'darwin' || process.platform === 'win32') targets.push(path.join(root, 'claude.md'));
+  for (const t of targets) assert.match(reasonOf(s.pre('Write', { file_path: t, content: `key: ${KEY}\n` })), /new text holds/, t);
+  const link = path.join(path.dirname(root), path.basename(root) + '-link');
+  fs.symlinkSync(root, link);
+  assert.ok(denied(s.pre('Edit', { file_path: path.join(link, 'CLAUDE.md'), old_string: '# Pulse', new_string: `# Pulse\n- key ${KEY}` })));
+  // A transcript is not knowledge.
+  assert.equal(denied(s.pre('Write', { file_path: path.join(cfg, 'projects', 'x', 'other.jsonl'), content: `{"k":"${KEY}"}\n` })), false);
+});
+
+test('H4: headings, fences and frontmatter are checked too; a hash is asked about once, a commit passes', () => {
+  const root = withEnv(project());
+  const s = session(root);
+  s.prompt('x');
+  const cm = path.join(root, 'CLAUDE.md');
+  assert.ok(denied(s.pre('Edit', { file_path: cm, old_string: '# Pulse', new_string: `# Pulse\n\n## Staging ${GHP}` })));
+  assert.ok(denied(s.pre('Write', { file_path: path.join(root, '.claude/rules/x.md'), content: `---\npaths: ["ui/**"]\ndescription: ${KEY}\n---\n- rule\n` })));
+  const fenced = { file_path: cm, old_string: '# Pulse', new_string: '# Pulse\n\n```\n' + RAND + '\n```' };
+  assert.ok(denied(s.pre('Edit', fenced)), 'random: asked once');
+  assert.equal(denied(s.pre('Edit', fenced)), false, 'then allowed');
+  assert.equal(denied(s.pre('Edit', { file_path: cm, old_string: '# Pulse', new_string: `# Pulse\n\n- Pinned to upstream commit ${SHA}.\n- Image ghcr.io/acme/app@${DIGEST}` })), false);
+});
+
+test('H2: tokens in ordinary project files and anywhere under .claude/', () => {
+  const root = withEnv(project());
+  const s = session(root);
+  s.prompt('If you need to try it against staging, the token is ' + RAND + '.');
+  assert.ok(denied(s.pre('Write', { file_path: path.join(root, 'README.md'), content: `Token: ${GHP}\n` })), 'a known shape is firm');
+  assert.ok(denied(s.pre('Write', { file_path: path.join(root, 'README.md'), content: `Token: ${GHP}\n` })));
+  const bearer = { file_path: path.join(root, '.claude/settings.local.json'), content: `{"permissions":{"allow":["Bash(curl -H 'Authorization: Bearer ${RAND}')"]}}\n` };
+  assert.ok(denied(s.pre('Write', bearer)));
+  assert.ok(denied(s.pre('Write', bearer)), 'firm');
+  const agentMem = { file_path: path.join(root, '.claude/agent-memory/reviewer/MEMORY.md'), content: `staging: ${RAND}\n` };
+  assert.ok(denied(s.pre('Write', agentMem)));
+  const script = { file_path: path.join(root, 'scripts/try-staging.sh'), content: `STAGING_TOKEN=${RAND}\ncurl -H "x-token: $STAGING_TOKEN" https://staging.invalid\n` };
+  assert.ok(denied(s.pre('Write', script)), 'a credential under a secret name: asked once');
+  assert.equal(denied(s.pre('Write', script)), false);
+  assert.equal(s.pre('Write', { file_path: path.join(root, 'server/hash.js'), content: `export const fixture = '${SHA}';\n` }), null, 'a hash in code passes');
+});
+
+test('Low: a secret in a knowledge file name or in nsit place --where is refused', () => {
+  const root = withEnv(project());
+  const s = session(root);
+  s.prompt('x');
+  assert.ok(denied(s.pre('Write', { file_path: path.join(root, `.claude/rules/ui-${RAND}.md`), content: '- rule\n' })));
+  const r = s.nsit('place', '--kind', 'decision', '--text', 'No axios', '--who', 'me', '--why', 'none', '--where', `ui/*${RAND}*`);
+  assert.equal(r.status, 3, r.stdout + r.stderr);
 });

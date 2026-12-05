@@ -263,6 +263,7 @@ export const lineHash = (line) => shortHash(String(line).replace(/\r$/, '').trim
 export function sweepLines(file, envValues, keep = null) {
   let real, text;
   try { real = fs.realpathSync(file); text = fs.readFileSync(real, 'utf8'); } catch { return null; }
+  if (text.includes('\u0000')) return null; // binary: not knowledge
   let removed = 0;
   const out = text.split('\n').map((l) => {
     if (!l.trim() || (keep && keep.has(lineHash(l)))) return l;
