@@ -34,7 +34,7 @@ export function globToRegExp(glob) {
   re += ')'.repeat(depth); // an unclosed {
   // A pattern naming a folder ("server/api" or "server/api/") covers everything under it.
   let rx;
-  try { rx = new RegExp('^' + re + (tail || (/[*?\]}]$/.test(g) ? '' : '(?:/.*)?')) + '$'); } catch { rx = /(?!)/; } // a glob that can't compile matches nothing
+  try { rx = new RegExp('^' + re + (tail || (/[*?\]]$/.test(g) ? '' : '(?:/.*)?')) + '$'); } catch { rx = /(?!)/; } // a glob that can't compile matches nothing
   rx.ok = rx.source !== '(?!)';
   cache.set(glob, rx);
   return rx;
@@ -64,3 +64,10 @@ export function splitGlobs(text) {
 
 // A glob I can read as the person meant it: braces and brackets balanced, and it compiles.
 export const validGlob = (g) => (g.match(/{/g) || []).length === (g.match(/}/g) || []).length && (g.match(/\[/g) || []).length === (g.match(/]/g) || []).length && globToRegExp(g.replace(/\/+$/, '')).ok;
+
+// {a,b} expanded into plain globs (nested braces too), for git pathspecs and prefix tests.
+export function expandBraces(glob) {
+  const m = String(glob).match(/^(.*?)\{([^{}]*)\}(.*)$/);
+  if (!m) return [glob];
+  return m[2].split(',').flatMap((alt) => expandBraces(m[1] + alt + m[3]));
+}

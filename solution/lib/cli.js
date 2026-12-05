@@ -8,7 +8,7 @@ import { openStore, dataRoot, readIdentity, SecretError, shortHash } from './sto
 import { attribution, localDate } from './render.js';
 import { place, resolveWho, resolveWhen, Refusal } from './place.js';
 import { provenanceLines } from './native.js';
-import { findSecrets } from './secrets.js';
+import { findSecrets, envNamesIn } from './secrets.js';
 import { PROV, rulePart, normLine } from './text.js';
 import { parseUntil, conditionMet, taskWords } from './rules.js';
 import { commands as shellCommands } from './shell.js';
@@ -115,7 +115,8 @@ const commands = {
     if (!said) throw new Refusal(2, `nsit remember: --when '${opt.when}' is not a day I can resolve. Use today, yesterday, 'N days ago', a weekday name, or YYYY-MM-DD.`);
     const fields = [opt.text, opt.who, opt.why, opt.until, opt.paths, opt.task, opt.also, opt.before, opt.run, opt.trigger, opt.written].filter((x) => typeof x === 'string');
     if (findSecrets(fields.join('\n'), { envValues: store.envValues }).length) {
-      throw new Refusal(3, 'nsit remember: the text holds what looks like a secret (a key, token or .env value). Run it again without the value; name the variable instead.');
+      const names = envNamesIn(fields.join('\n'), store.envValues);
+      throw new Refusal(3, `nsit remember: the text holds what looks like a secret (${names.length ? `the value of ${names.join(', ')} from .env` : 'a key, token or .env value'}). Run it again without that value; name the variable instead.`);
     }
     const me = whoami(project.root);
     const decided = String(resolveWho(opt.who, project.root)).split(/, | and /);

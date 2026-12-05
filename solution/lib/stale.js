@@ -113,8 +113,9 @@ function renamedIdentifiers(root, line, move, oldRel) {
 }
 
 // Scan every instruction file. Returns [{file, line, text, kind, ref, to, note}].
-export function scan(root, { maxRefs = 200 } = {}) {
+export function scan(root, { maxRefs = 200, budgetMs = 3000 } = {}) {
   const findings = [];
+  const deadline = Date.now() + budgetMs; // git history lookups stop here: a slow scan must not eat the session start
   const pkgCache = new Map();
   let checked = 0;
   for (const file of instructionFiles(root)) {
@@ -136,6 +137,7 @@ export function scan(root, { maxRefs = 200 } = {}) {
         if (r.type === 'file' && !text.includes('/' + r.ref) && exists(root, base, r.ref)) continue;
         if (r.type === 'file') continue; // a bare file name without a folder: too ambiguous to call stale
         if (exists(root, base, r.ref)) continue;
+        if (Date.now() > deadline) continue;
         const move = findMove(root, r.ref);
         if (!move) continue; // never existed in git history: probably not a path at all
         const ids = move.to ? renamedIdentifiers(root, text, move, r.ref.replace(/^\.\//, '').replace(/\/$/, '')) : [];

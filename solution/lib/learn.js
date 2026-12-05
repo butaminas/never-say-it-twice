@@ -33,7 +33,7 @@ export function removalLine(root, command, output) {
   return `${P}the output says this command was removed or replaced, and ${where} still recommends it. Tell the person, use what replaced it, and correct that line in place (no second line).`;
 }
 
-const READERS = new Set(['ls', 'cat', 'grep', 'rg', 'find', 'head', 'tail', 'which', 'type', 'command', 'test', '[', 'diff', 'git', 'echo', 'printf', 'stat', 'file', 'wc', 'curl', 'nsit']);
+const READERS = new Set(['ls', 'cat', 'grep', 'rg', 'find', 'head', 'tail', 'which', 'type', 'command', 'test', '[', 'diff', 'git', 'echo', 'printf', 'stat', 'file', 'wc', 'curl', 'nsit', 'pwd', 'sed', 'awk', 'jq', 'sort', 'uniq', 'cut', 'tr', 'date', 'whoami', 'env', 'printenv', 'less', 'tree', 'du', 'df', 'ps', 'lsof', 'open', 'man']);
 // Shell steps that set up nothing a later run depends on in a way worth a lesson.
 const SETUP = new Set(['cd', 'pushd', 'popd', 'export', 'source', '.', 'sleep', 'mkdir', 'true', 'set', 'clear']);
 // Programs whose first argument isn't the command: key on one more word.
@@ -56,6 +56,7 @@ export function commandKeys(line) {
   for (const c of commands(line)) {
     const base = path.basename(c.argv[0] || '');
     if (!base || READERS.has(base) || SETUP.has(base)) continue;
+    if (c.argv.length === 2 && /^(?:-v|-V|--version|version|-h|--help)$/.test(c.argv[1])) continue; // node -v
     keys.add(keyOf(c.argv));
   }
   return [...keys].map((k) => shortHash(k, 10));

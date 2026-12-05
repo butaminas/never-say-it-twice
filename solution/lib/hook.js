@@ -15,6 +15,10 @@ import { staleLines, removalLine, noteFailure, noteEdit, noteSuccess, LESSON_LIN
 import { refresh, checkHoldWrite, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping, checkBlock, blockBookkeeping, asksUnblock, UNBLOCK_LINE, contextOut } from './enforce.js';
 
 const P = 'never-say-it-twice: ';
+// A shell write that changes the project's code (a sed -i fix), not its setup (npm install writing a
+// lock file, cp .env.example .env, a build output): only these rule a failure out as a lesson.
+const SETUP_FILE = /(?:^|\/)(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb|composer\.lock|poetry\.lock|uv\.lock|Cargo\.lock|go\.sum|\.env(?:\.[\w.-]+)?|\.envrc)$|(?:^|\/)(?:node_modules|vendor|dist|build|\.venv|venv|target|data|tmp|\.cache)(?:\/|$)/;
+const codeEdit = (p) => p !== '.' && !p.startsWith(':') && !SETUP_FILE.test(p);
 const CUE_LINE = `${P}part of this message may be meant to outlast the current task (a decision, convention, hold, deadline or correction). If so, record it once with the never-say-it-twice:remember skill, with who said it, the date and the reason. If it only concerns this task, record nothing.`;
 const touchLine = (f) => `${P}part of this message is on the same topic as a line recorded earlier (${f.file}, line ${f.line}). If it changes that line, replace the line in place with the never-say-it-twice:remember skill; don't add a second one. If it says the same, change nothing.`;
 const WHY_LINE = `${P}recorded rules in this project carry who said them, the date and the reason. If the answer rests on one, give all three.`;
@@ -210,7 +214,7 @@ const handlers = {
       }
     } else if (tool === 'Bash') {
       if (/\bnsit\s+(?:remember|end)\b/.test(c) || WRITES_KNOWLEDGE.test(c)) { recorded = true; inProject = true; }
-      else { try { if (bashWrites(c, { root: project.root, cwd: ctx.cwd }).length) edited = true; } catch { /* not parsed */ } } // sed -i fixes count as edits
+      else { try { if (bashWrites(c, { root: project.root, cwd: ctx.cwd }).some(codeEdit)) edited = true; } catch { /* not parsed */ } } // sed -i fixes count as edits
       const resp = input.tool_response || {};
       context = removalLine(project.root, c, [resp.stdout, resp.stderr].filter((x) => typeof x === 'string').join('\n'));
     }

@@ -134,28 +134,57 @@ export function parseEnv(text) {
 
 const ENV_SKIP = new Set(['node_modules', 'vendor', '.git', 'dist', 'build', '.venv', 'venv', 'target', '.next']);
 
+const ENV_NAME = /^(?:\.env(?:\..+)?|.+\.env|\.envrc)$/;
 function envFiles(root) {
   const out = [];
   const walk = (dir, depth) => {
     let entries;
     try { entries = fs.readdirSync(path.join(root, dir), { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
-      if (out.length >= 20) return;
+      if (out.length >= 40) return;
       const rel = dir ? `${dir}/${e.name}` : e.name;
-      if (e.isFile() && /^\.env(\..+)?$/.test(e.name) && !/\.(example|sample|template|dist)$/.test(e.name)) out.push(rel);
-      else if (e.isDirectory() && depth < 2 && !ENV_SKIP.has(e.name)) walk(rel, depth + 1);
+      if (e.isFile() && ENV_NAME.test(e.name) && !/\.(example|sample|template|dist)$/.test(e.name) && !/^\.env\.(example|sample|template)/.test(e.name)) out.push(rel);
+      else if (e.isDirectory() && depth < 4 && !ENV_SKIP.has(e.name)) walk(rel, depth + 1);
     }
   };
   walk('', 0);
   return out;
 }
 
+const stampOf = (root, files) => files.map((f) => { try { return f + ':' + fs.statSync(path.join(root, f)).mtimeMs; } catch { return f; } }).join('|');
+
+// The credential parts of a URL value: its password, its user when there is a password, and the
+// values of its query parameters. postgres://app:s3cret@db/x → s3cret (and app, for the store).
+function urlParts(value) {
+  const m = String(value).match(/^[a-z][a-z0-9+.-]*:\/\/(?:([^\s:@/]*):([^\s@/]+)@)?[^\s?#]*(?:\?([^\s#]*))?/i);
+  if (!m) return { password: null, user: null, query: [] };
+  const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
+  const query = (m[3] || '').split('&').map((kv) => kv.split('=')).filter(([k, v]) => k && v).map(([k, v]) => ({ key: dec(k), value: dec(v) }));
+  return { password: m[2] ? dec(m[2]) : null, user: m[2] && m[1] ? dec(m[1]) : null, query };
+}
+
+// Every value of the project's env files with its name, for the stricter lists below.
+function envEntries(root) {
+  const out = [];
+  for (const f of envFiles(root)) {
+    let text;
+    try { text = fs.readFileSync(path.join(root, f), 'utf8'); } catch { continue; }
+    for (const e of parseEnv(text)) out.push(e);
+  }
+  return out;
+}
+
+const BOOLEANISH = /^(?:true|false|null|none|yes|no|on|off|0|1)$/i;
+// A short value under a secret name that is an ordinary lowercase word (DB_PASSWORD=test): too common
+// to refuse every sentence holding it; the store still never keeps it in free text it can avoid.
+const plainWord = (v) => /^[a-z]{1,7}$/.test(v);
+
 // Values from the project's .env files (root and two levels down; not .env.example and friends),
 // as [{value, strong}]. Ordinary settings (paths, ports, URLs without credentials) are left out.
 export function envSecrets(root) {
   if (!root) return [];
   const files = envFiles(root);
-  const stamp = files.map((f) => { try { return f + ':' + fs.statSync(path.join(root, f)).mtimeMs; } catch { return f; } }).join('|');
+  const stamp = stampOf(root, files);
   const cached = envCache.get(root);
   if (cached && cached.stamp === stamp) return cached.values;
   const values = new Map();
@@ -164,6 +193,9 @@ export function envSecrets(root) {
     let text;
     try { text = fs.readFileSync(path.join(root, f), 'utf8'); } catch { continue; }
     for (const { key, value } of parseEnv(text)) {
+      const u = urlParts(value);
+      if (u.password && u.password.length >= 3 && !STOCK.has(u.password.toLowerCase())) add(u.password, u.password.length >= 8 && strongValue(u.password));
+      for (const q of u.query) if (secretEnvName(q.key) && q.value.length >= 3) add(q.value, q.value.length >= 8 && strongValue(q.value));
       if (value.length < 8 || STOCK.has(value.toLowerCase())) continue;
       const strong = strongValue(value, key);
       if (!strong && !secretEnvName(key)) continue;
@@ -174,40 +206,69 @@ export function envSecrets(root) {
     }
   }
   const list = [...values].map(([value, strong]) => ({ value, strong, firm: strong && firmValue(value) }));
+  const named = new Map(); for (const e of envEntries(root)) named.set(e.value, e.key);
+  for (const e of list) e.key = named.get(e.value) || [...named].find(([v]) => v.includes(e.value))?.[1];
   envCache.set(root, { stamp, values: list });
   return list;
 }
 
-// What the plugin's own store must never hold: stricter than envSecrets, because the store is kept
-// between sessions and a rule there can always be worded without the value. Every value under a
-// secret name, however short or ordinary (DB_PASSWORD=postgres, ADMIN_PIN=4821), and any value that
-// mixes letters and digits (TOK=a1b2c3d4), on top of envSecrets. Paths, URLs, hosts, versions and
-// plain words under ordinary names (NODE_ENV=production) stay usable.
+// What may not go into instruction and memory files: envSecrets, plus every value under a secret
+// name however short (ADMIN_PIN=4821, DB_PASSWORD=hunter2), except stock defaults and plain short
+// words (DB_PASSWORD=test), and a URL's password.
+const guardCache = new Map();
+export function guardSecrets(root) {
+  if (!root) return [];
+  const base = envSecrets(root);
+  const stamp = stampOf(root, envFiles(root));
+  const cached = guardCache.get(root);
+  if (cached && cached.stamp === stamp) return cached.values;
+  const seen = new Set(base.map((e) => e.value));
+  const values = [...base];
+  for (const { key, value } of envEntries(root)) {
+    if (value.length < 3 || seen.has(value) || BOOLEANISH.test(value) || STOCK.has(value.toLowerCase()) || plainWord(value)) continue;
+    if (!secretEnvName(key)) continue;
+    seen.add(value);
+    values.push({ value, strong: false, firm: false, key });
+  }
+  guardCache.set(root, { stamp, values });
+  return values;
+}
+
+// What the plugin's own store must never hold: stricter again, because the store is kept between
+// sessions and a rule there can always be worded without the value. On top of guardSecrets: stock
+// values under secret names (DB_PASSWORD=postgres), a URL's user when it has a password, every query
+// value, and any value that mixes letters and digits (TOK=a1b2c3d4) unless its name says it is a
+// name (AWS_REGION=eu-west-1). Paths, URLs without credentials and plain words stay usable.
 const storeCache = new Map();
 export function storeSecrets(root) {
   if (!root) return [];
-  const base = envSecrets(root);
-  const files = envFiles(root);
-  const stamp = files.map((f) => { try { return f + ':' + fs.statSync(path.join(root, f)).mtimeMs; } catch { return f; } }).join('|');
+  const base = guardSecrets(root);
+  const stamp = stampOf(root, envFiles(root));
   const cached = storeCache.get(root);
   if (cached && cached.stamp === stamp) return cached.values;
   const seen = new Set(base.map((e) => e.value));
-  const extra = [];
-  for (const f of files) {
-    let text;
-    try { text = fs.readFileSync(path.join(root, f), 'utf8'); } catch { continue; }
-    for (const { key, value } of parseEnv(text)) {
-      if (value.length < 3 || seen.has(value) || /^(?:true|false|null|none|yes|no|on|off)$/i.test(value)) continue;
-      const named = secretEnvName(key);
-      const mixed = value.length >= 6 && /\d/.test(value) && /[A-Za-z]/.test(value) && !/[/:.\s@]/.test(value);
-      if (!named && !mixed) continue;
-      seen.add(value);
-      extra.push({ value, strong: false, firm: false });
-    }
+  const values = [...base];
+  const add = (value, key) => { if (value && value.length >= 3 && !seen.has(value) && !BOOLEANISH.test(value)) { seen.add(value); values.push({ value, strong: false, firm: false, key }); } };
+  for (const { key, value } of envEntries(root)) {
+    const u = urlParts(value);
+    add(u.user, key);
+    for (const q of u.query) add(q.value, key);
+    const named = secretEnvName(key) || /(?:^|_)(?:LICEN[CS]E|SERIAL)$/i.test(key);
+    const mixed = value.length >= 6 && /\d/.test(value) && /[A-Za-z]/.test(value) && !/[/:.\s@]/.test(value) && !NAME_LIKE.test(key);
+    if (named && !(plainWord(value) && COMMON.has(value))) add(value, key);
+    else if (mixed) add(value, key);
   }
-  const values = [...base, ...extra];
   storeCache.set(root, { stamp, values });
   return values;
+}
+
+// Words too common to refuse in any kept rule, even as a password's value (DB_PASSWORD=test).
+const COMMON = new Set(['test', 'tests', 'testing', 'dev', 'local', 'demo', 'dummy', 'foo', 'bar', 'user', 'app', 'web', 'api', 'node', 'main', 'docker', 'secret', 'pass']);
+
+// The env names whose values appear in a text, to say which one a refusal is about.
+export function envNamesIn(text, values) {
+  const s = String(text);
+  return [...new Set(values.filter((e) => e.key && findSecrets(s, { envValues: [e], envOnly: true }).length).map((e) => e.key))];
 }
 
 // --- finding and redacting -----------------------------------------------------------------------

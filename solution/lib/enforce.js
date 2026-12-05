@@ -179,7 +179,7 @@ function holdWords(glob) {
   return out;
 }
 
-const LIST_Q = /\b(?:on hold|hold(?:ing)? off|held|remember(?:ed)?|recorded|rules?|conventions?|decisions?|agreed)\b/i;
+const LIST_Q = /\b(?:on hold|hold(?:ing)? (?:off|back)|held(?: back)?|blocked|(?:what|which|any)(?:thing)? (?:rules?|conventions?|decisions?)\b(?! for\b| on\b)|what (?:did|have) (?:i|we) (?:agree|decide|ask)|what(?:'s| is| are) (?:remembered|recorded|kept))/i;
 
 export function promptLines({ rules, root, prompt, store = null, now = new Date() }) {
   const lines = [], told = [];
@@ -198,7 +198,7 @@ export function promptLines({ rules, root, prompt, store = null, now = new Date(
   }
   // Asked what is on hold or what the rules are: say it here, with what ended lately, rather than
   // leave Claude to look (it searches the docs and misses what the plugin keeps).
-  if (/\?\s*$/.test(prompt.trim()) && LIST_Q.test(prompt)) {
+  if (LIST_Q.test(prompt) && !/\b(?:code )?block in\b/i.test(prompt)) {
     const kept = [...rules.hold, ...rules.block, ...rules.task, ...rules.moment];
     const recent = [];
     if (store) {

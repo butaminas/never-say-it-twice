@@ -6,8 +6,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { git } from './git.js';
-import { matches } from './glob.js';
-import { commands, expand, normalise, scriptName } from './shell.js';
+import { createHash } from 'node:crypto';
+import { matches, globToRegExp, expandBraces } from './glob.js';
+import { commands, expand, normalise, scriptName, words } from './shell.js';
 import { localDate } from './render.js';
 import { tokens, STOP } from './text.js';
 
@@ -38,6 +39,7 @@ function defaultBranch(root, names) {
   return cur && cur !== 'HEAD' ? cur : null;
 }
 
+const shortHash = (x, n) => createHash('sha256').update(String(x)).digest('hex').slice(0, n);
 const isAncestor = (root, a, b) => git(root, ['merge-base', '--is-ancestor', a, b]) !== null;
 const esc = (x) => x.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const validDay = (d) => { const x = new Date(d + 'T12:00:00'); return !Number.isNaN(x.getTime()) && localDate(x) === d; };
@@ -83,7 +85,7 @@ export function parseUntil(until, { root, now = new Date() } = {}) {
   return out;
 }
 
-const pathspecs = (globs) => (globs || []).map((g) => (/[*?[{]/.test(g) ? `:(glob)${g}` : g));
+const pathspecs = (globs) => (globs || []).flatMap(expandBraces).map((g) => (/[*?[]/.test(g) ? `:(glob)${g}` : g));
 
 // Merged into `into` (one of its refs): the tip is in it; or every commit of the branch has an
 // equal one there (a rebase merge); or the branch changed the held paths and `into` now has them
@@ -92,13 +94,14 @@ function landed(root, meta, tip, into) {
   if (isAncestor(root, tip, into) && (meta.ahead !== false || !tip.startsWith(meta.branch_tip))) return true;
   const cherry = git(root, ['cherry', into, tip]);
   if (cherry && cherry.split('\n').every((l) => l.startsWith('-'))) return true;
-  const spec = pathspecs(meta.paths);
-  if (meta.base && spec.length) {
-    const changed = git(root, ['diff', '--quiet', meta.base, tip, '--', ...spec]) === null;
-    const same = git(root, ['diff', '--quiet', into, tip, '--', ...spec]) !== null;
-    if (changed && same) return true;
-  }
-  return false;
+  // Squash: `into` has every file the branch changed (since where it forked, now) exactly as the branch
+  // has it, and the change touched the held paths or at least `into` moved. A branch that only took
+  // main in (git merge main) changed nothing of its own since the live merge-base.
+  const mb = git(root, ['merge-base', into, tip]);
+  if (!mb) return false;
+  const files = (git(root, ['diff', '--name-only', mb, tip]) || '').split('\n').filter(Boolean);
+  if (!files.length || files.length > 500) return false;
+  return git(root, ['diff', '--quiet', into, tip, '--', ...files.map((f) => `:(literal)${f}`)]) !== null;
 }
 
 function branchMerged(meta, root, cache) {
@@ -113,12 +116,14 @@ function branchMerged(meta, root, cache) {
   const tips = rows.filter(([r]) => isOf(r, meta.branch)).map(([, o]) => o);
   const intos = meta.into ? rows.filter(([r]) => isOf(r, into)).map(([, o]) => o) : [git(root, ['rev-parse', 'HEAD'])].filter(Boolean);
   if (!intos.length) return null;
-  const key = `${tips.join(',')}>${intos.join(',')}`;
+  const key = shortHash(`${tips.join(',')}>${intos.join(',')}`, 16); // hashed: raw SHAs look like tokens to the secret filter
   if (cache && cache[meta.id] && cache[meta.id].k === key) return cache[meta.id].r;
   let r = null;
-  const tip = tips[0] || meta.branch_tip;
+  // The last tip seen (12 characters: a full SHA reads as a token to the secret filter), so a branch
+  // that moved and was then deleted is judged by what it held last.
+  const tip = tips[0] || (cache && cache[meta.id] && cache[meta.id].t) || meta.branch_tip;
   if (tip && intos.some((i) => landed(root, meta, tip, i))) r = `the branch ${meta.branch} was merged${tips.length ? '' : ' (and deleted)'}`;
-  if (cache) cache[meta.id] = { k: key, r };
+  if (cache) cache[meta.id] = { k: key, r, t: String(tip).slice(0, 12) };
   return r;
 }
 
@@ -142,12 +147,76 @@ const PM = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 const LOCKS = ['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lockb'];
 const EDITORS = new Set(['ed', 'ex', 'vi', 'vim', 'nvim', 'nano', 'emacs', 'pico', 'micro']);
 // What an inline script does that writes a file (node -e, python -c, a heredoc fed to python).
-const WRITES_CODE = /\b(?:write\w*|append\w*|unlink\w*|rmSync|rmdir\w*|rename\w*|copyFile\w*|truncate\w*|remove|rmtree|move|replace)\s*\(|\bopen\s*\([^)]*,\s*['"][wax]|\.write_(?:text|bytes)\b|>>?\s*['"]/;
+const WRITES_CODE = /\b(?:write\w*|append(?:File)\w*|unlink\w*|rmSync|rmdir\w*|rename\w*|copyFile\w*|truncate\w*|rmtree)\s*\(|\b(?:os|shutil)\.(?:replace|move|remove|rename|copy\w*)\s*\(|\.(?:unlink|rename|rmdir|touch|write_text|write_bytes)\s*\(|\bopen\s*\([^)]*,\s*['"][wax+]|\.write_(?:text|bytes)\b/;
 
 function toRel(root, cwd, p) {
   const abs = path.resolve(cwd || root, p.replace(/^~(?=\/)/, process.env.HOME || '~'));
-  const r = path.relative(root, abs);
-  return r.startsWith('..') || path.isAbsolute(r) ? null : r.split(path.sep).join('/');
+  const inside = (x) => { const r = path.relative(root, x); return r.startsWith('..') || path.isAbsolute(r) ? null : r.split(path.sep).join('/'); };
+  const r = inside(abs);
+  if (r !== null) return r;
+  // Reached through a symlink: resolve the nearest part that exists.
+  let head = abs, tail = '';
+  for (let i = 0; i < 40 && head !== path.dirname(head); i++) {
+    try { return inside(path.join(fs.realpathSync(head), tail)); } catch { tail = path.join(path.basename(head), tail); head = path.dirname(head); }
+  }
+  return null;
+}
+
+const GLOB = /[*?[{]/;
+// A shell glob in an argument, expanded on disk (as the shell would), relative to the root.
+function expandGlob(root, here, p) {
+  const rel = toRel(root, here, p.split(/[*?[{]/)[0].replace(/[^/]*$/, '') || '.');
+  if (rel === null) return [];
+  const full = toRel(root, here, '.') ;
+  const pattern = path.posix.join(full === null ? '' : full, p).replace(/^\.\//, '');
+  let re;
+  try { re = globToRegExp(pattern.startsWith('/') ? path.posix.relative(root, pattern) : pattern); } catch { return []; }
+  const out = [];
+  const walk = (dir, depth) => {
+    let entries;
+    try { entries = fs.readdirSync(path.join(root, dir), { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (out.length >= 2000 || e.name === '.git' || e.name === 'node_modules') continue;
+      const r = dir ? `${dir}/${e.name}` : e.name;
+      if (re.test(r)) out.push(r);
+      else if (e.isDirectory() && depth < 6) walk(r, depth + 1);
+    }
+  };
+  walk(rel, 0);
+  return out;
+}
+
+// Redirect targets, read quote-aware: > "file", >> 'file', >| file, &> file (not 2>&1, not '>' in quotes).
+function redirects(text) {
+  const out = [];
+  const s = String(text);
+  let quote = null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote) { if (c === quote) quote = null; else if (c === '\\' && quote === '"') i++; continue; }
+    if (c === "'" || c === '"') { quote = c; continue; }
+    if (c === '\\') { i++; continue; }
+    if (c !== '>') continue;
+    if (s[i - 1] === '<' || s[i - 1] === '-') continue; // <> and -> are not output redirects
+    let j = i + 1;
+    if (s[j] === '>') j++;
+    if (s[j] === '|') j++;
+    if (s[j] === '&') { i = j; continue; } // >&2
+    while (s[j] === ' ' || s[j] === '\t') j++;
+    const w = words(s.slice(j).match(/^(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s<>|&;])+/)?.[0] || '')[0];
+    if (w) out.push(w);
+    i = j;
+  }
+  return out;
+}
+
+// The files a patch changes, from its +++/--- lines; '.' when it can't be read.
+function patchFilesAt(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return ['.']; }
+  const out = new Set();
+  for (const m of text.matchAll(/^(?:\+\+\+|---) (?:[ab]\/)?(\S+)/gm)) if (m[1] !== '/dev/null') out.add(m[1]);
+  return out.size ? [...out] : ['.'];
 }
 
 // Heredoc bodies taken out of a command line (so their lines aren't read as commands), returned apart.
@@ -170,16 +239,37 @@ export const DISCARD = ':discard', DISCARD_ALL = ':discard-all';
 export function bashWrites(command, { root, cwd }) {
   const out = new Set();
   let here = cwd || root;
-  const add = (p) => { if (!p || p.startsWith('-')) return; const r = toRel(root, here, p); if (r !== null) out.add(r || '.'); };
-  const exists = (p) => { try { fs.statSync(path.resolve(here, p)); return true; } catch { return false; } };
+  const vars = {};
+  const patchFiles = (f) => (f ? patchFilesAt(path.resolve(here, f)) : ['.']);
+  const add = (p) => {
+    if (!p || p.startsWith('-')) return;
+    if (GLOB.test(p)) { for (const r of expandGlob(root, here, p)) out.add(r); return; }
+    const r = toRel(root, here, p); if (r !== null) out.add(r || '.');
+  };
+  const exists = (p) => { if (GLOB.test(p)) return expandGlob(root, here, p).length > 0; try { fs.statSync(path.resolve(here, p)); return true; } catch { return false; } };
   const isDir = (p) => { try { return fs.statSync(path.resolve(here, p)).isDirectory(); } catch { return false; } };
   const { text, bodies } = heredocs(command);
-  for (const c of commands(text)) {
-    const a = c.argv;
+  const cs = commands(text);
+  cs.forEach((c, ci) => {
+    // for VAR in <words>; do … "$VAR" …: the loop variable stands for its words.
+    if (c.argv[0] === 'for' && c.argv[2] === 'in') { vars[c.argv[1]] = c.argv.slice(3); return; }
+    const a = c.argv.flatMap((x) => { const m = x.match(/^\$\{?(\w+)\}?$/); return m && vars[m[1]] ? vars[m[1]] : [x]; });
+    // … | xargs <writer>: its files are what the commands before it in the pipe named.
+    if (/^\s*xargs\b/.test(c.text) && c.op === '|') {
+      for (let k = ci - 1; k >= 0; k--) {
+        a.push(...cs[k].argv.slice(1).filter((x) => !x.startsWith('-') && exists(x)));
+        if (cs[k].op !== '|') break;
+      }
+    }
+    step(c, a);
+  });
+  return [...out];
+
+  function step(c, a) {
     const cmd = path.basename(a[0] || '');
-    if ((cmd === 'cd' || cmd === 'pushd') && a[1] && a[1] !== '-') { here = path.resolve(here, a[1].replace(/^~(?=\/|$)/, process.env.HOME || '~')); continue; }
+    if ((cmd === 'cd' || cmd === 'pushd') && a[1] && a[1] !== '-') { here = path.resolve(here, a[1].replace(/^~(?=\/|$)/, process.env.HOME || '~')); return; }
     // Redirections, read from the text with quoted parts taken out (grep '>' is not a redirect).
-    for (const m of unquoted(c.text).matchAll(/(?:^|[^<&\d>])\d?(?:>>?\|?|&>>?)\s*([^\s<>|&;"]+)/g)) if (!/^&\d/.test(m[1])) add(m[1]);
+    for (const t of redirects(c.text)) add(t);
     const args = a.slice(1);
     // Plain arguments: no options, no redirections and their targets (< in, > out, 2>&1).
     let files = args.filter((x, i) => x && !x.startsWith('-') && !/^\d?[<>]|^&>/.test(x) && !/^\d?[<>]{1,2}[|&]?$|^&>>?$/.test(args[i - 1] || ''));
@@ -187,20 +277,21 @@ export function bashWrites(command, { root, cwd }) {
     if (INTERPRETERS.has(cmd) || /^(?:ba|z|da|k)?sh$/.test(cmd)) {
       const code = [optValue(args, ['-e', '-c', '--eval', '-p', '--print', '-E', '-pe', '-ne', '-r']), ...(/<</.test(c.text) ? bodies : [])].filter(Boolean).join('\n');
       const inPlace = (cmd === 'perl' || cmd === 'ruby') && args.some((x) => /^-\w*i/.test(x));
+      if (/^(?:ba|z|da|k)?sh$/.test(cmd) && /<</.test(c.text) && !optValue(args, ['-c'])) { for (const b of bodies) for (const w of bashWrites(b, { root, cwd: here })) out.add(w); return; }
       if (code || inPlace) {
         if (code && WRITES_CODE.test(code)) literals(code).forEach(add);
         if (inPlace) files.filter((x) => exists(x)).forEach(add);
-        continue;
+        return;
       }
     }
-    if (READERS.has(cmd)) continue;
+    if (READERS.has(cmd)) return;
     if (cmd === 'sed' || cmd === 'ruby' || cmd === 'awk' || cmd === 'gawk') {
       const inPlace = args.some((x) => /^-[a-zA-Z]*i/.test(x) || x === '--in-place' || x === 'inplace');
       if (inPlace) files.filter((x) => exists(x)).forEach(add);
-      continue;
+      return;
     }
-    if (['rm', 'rmdir', 'touch', 'truncate', 'tee', 'shred', 'unlink', 'chmod', 'chown', 'patch'].includes(cmd) || EDITORS.has(cmd)) {
-      if (cmd === 'patch' && !files.length) add('.');
+    if (['rm', 'rmdir', 'touch', 'truncate', 'tee', 'shred', 'unlink', 'patch'].includes(cmd) || EDITORS.has(cmd)) {
+      if (cmd === 'patch' && !files.length) { const src = (c.text.match(/<\s*(\S+)/) || [])[1] || optValue(args, ['-i', '--input']); patchFiles(src).forEach(add); return; }
       (EDITORS.has(cmd) ? files.filter((x) => exists(x)) : files).forEach(add);
     } else if (cmd === 'mv' || cmd === 'cp' || cmd === 'ln' || cmd === 'install' || cmd === 'rsync') {
       const target = files[files.length - 1];
@@ -209,7 +300,10 @@ export function bashWrites(command, { root, cwd }) {
       else add(target);
       if (cmd === 'mv') srcs.forEach(add);
     } else if (cmd === 'find' && (args.includes('-delete') || args.some((x, i) => (x === '-exec' || x === '-execdir') && /^(?:rm|mv|sed|perl|truncate|shred)$/.test(path.basename(args[i + 1] || ''))))) {
-      add(files[0] || '.');
+      const dir = files[0] || '.';
+      const name = optValue(args, ['-name', '-iname', '-path']);
+      if (name) { for (const r of expandGlob(root, here, path.posix.join(dir, '**', name))) out.add(r); for (const r of expandGlob(root, here, path.posix.join(dir, name))) out.add(r); }
+      else add(dir);
     } else if (cmd === 'dd') {
       args.filter((x) => x.startsWith('of=')).forEach((x) => add(x.slice(3)));
     } else if (cmd === 'curl' || cmd === 'wget') {
@@ -219,6 +313,9 @@ export function bashWrites(command, { root, cwd }) {
     } else if (cmd === 'prettier' || cmd === 'eslint' || cmd === 'stylelint' || cmd === 'black' || cmd === 'ruff' || cmd === 'gofmt' || cmd === 'rustfmt') {
       if (args.some((x) => ['--write', '-w', '--fix', 'format'].includes(x)) || cmd === 'black' || cmd === 'rustfmt') (files.filter((x) => !['format', 'check'].includes(x)).length ? files.filter((x) => !['format', 'check'].includes(x)) : ['.']).forEach(add);
     } else if (cmd === 'git') {
+      const gc = a.indexOf('-C');
+      if (gc > 0 && a[gc + 1]) here = path.resolve(here, a[gc + 1]);
+      if (toRel(root, here, '.') === null) return; // another repository
       const g = canonical(a).slice(1);
       const sub = g[0];
       const rest = g.slice(1);
@@ -227,7 +324,7 @@ export function bashWrites(command, { root, cwd }) {
       const plain = (skip) => rest.filter((x, i) => !x.startsWith('-') && !skip.includes(rest[i - 1]));
       const discard = (list) => list.forEach((x) => (x === '.' && toRel(root, here, '.') === '' ? out.add(DISCARD) : add(x)));
       if (sub === 'checkout' || sub === 'restore') {
-        if (rest.includes('--staged') && !rest.includes('--worktree') && !rest.includes('-W')) continue; // the index only
+        if (rest.includes('--staged') && !rest.includes('--worktree') && !rest.includes('-W')) return; // the index only
         discard(paths || plain(['-b', '-B', '--orphan', '-s', '--source', '-c']).filter((x) => x === '.' || exists(x)));
       } else if (sub === 'rm' || sub === 'mv') {
         (paths || plain([])).forEach(add);
@@ -242,12 +339,19 @@ export function bashWrites(command, { root, cwd }) {
       } else if (sub === 'stash') {
         const verb = rest.find((x) => !x.startsWith('-')) || 'push';
         if (['push', 'save'].includes(verb) || rest.every((x) => x.startsWith('-'))) discard(paths && paths.length ? paths : ['.']);
-        else if (['pop', 'apply'].includes(verb)) add('.');
+        else if (['pop', 'apply'].includes(verb)) {
+          const ref = rest.filter((x) => !x.startsWith('-'))[1];
+          const names = git(root, ['stash', 'show', '--name-only', '--include-untracked', ...(ref ? [ref] : [])]);
+          if (names === null) add('.'); else names.split('\n').filter(Boolean).forEach((f) => out.add(f));
+        }
       } else if (sub === 'apply' || sub === 'am') {
-        if (!rest.some((x) => ['--check', '--stat', '--numstat', '--summary', '--cached'].includes(x))) add('.');
+        if (!rest.some((x) => ['--check', '--stat', '--numstat', '--summary', '--cached'].includes(x))) {
+          const list = plain(['-p', '--directory', '--exclude', '--include']);
+          if (sub === 'apply' && list.length) list.forEach((f) => patchFiles(f).forEach(add)); else add('.');
+        }
       }
     } else if (PM.has(cmd)) {
-      if (args.some((x) => x === '-g' || x === '--global')) continue;
+      if (args.some((x) => x === '-g' || x === '--global')) return;
       const dir = optValue(args, ['--prefix', '-C', '--dir', '--cwd']) || '.';
       const words = args.filter((x, i) => !x.startsWith('-') && !['--prefix', '-C', '--dir', '--cwd', '--filter', '-F', '-w', '--workspace'].includes(args[i - 1]));
       const [verb, ...names] = words;
@@ -262,7 +366,6 @@ export function bashWrites(command, { root, cwd }) {
     else if (cmd === 'go' && (files[0] === 'get' || (files[0] === 'mod' && ['tidy', 'edit'].includes(files[1])))) { add('go.mod'); add('go.sum'); }
     else if (cmd === 'sqlite3' && args.some((x) => /\b(?:drop|delete|truncate|update|insert|alter|replace|vacuum)\b/i.test(x))) add(files[0]);
   }
-  return [...out];
 }
 
 // --- moments ----------------------------------------------------------------------------------------
@@ -373,11 +476,27 @@ function spellings(run, root) {
 }
 
 // Does a command line run one of a block's commands (in any spelling, also through another script)?
+// One command covers another: the same package script under any manager (npm run x, pnpm x,
+// yarn x, npm run-script x), or the same words in order with the options anywhere and in any order
+// (git push --force covers git push origin main --force; rm -rf covers rm -fr and rm -r -f).
+function covers(have, want) {
+  const hs = scriptName(have), ws = scriptName(want);
+  if (ws) return hs === ws;
+  if (have[0] !== want[0]) return false;
+  const flags = (argv) => new Set(argv.slice(1).filter((x) => /^-/.test(x)).flatMap((x) => (/^-[a-zA-Z]{2,}$/.test(x) ? [...x.slice(1)].map((ch) => '-' + ch) : [x.replace(/=.*$/, '')])));
+  const plain = (argv) => argv.slice(1).filter((x) => !/^-/.test(x));
+  const hw = plain(have), ww = plain(want);
+  let i = 0;
+  for (const w of ww) { while (i < hw.length && hw[i] !== w) i++; if (i++ >= hw.length) return false; }
+  const hf = flags(have);
+  return [...flags(want)].every((f) => hf.has(f));
+}
+
 export function runsBlocked(line, runs, root) {
   const have = expand(line, root).map((c) => canonical(c.argv));
   for (const r of runs) {
     for (const want of spellings(r, root)) {
-      if (want.length && have.some((h) => startsWith(h, want))) return r;
+      if (want.length && have.some((h) => covers(h, want))) return r;
     }
   }
   return null;
@@ -390,11 +509,10 @@ export function hitsPath(written, globs, root) {
   if (!globs || !globs.length) return null;
   if (written === '.') return globs[0];
   if (written === DISCARD || written === DISCARD_ALL) return globs.find((g) => root && dirty(root, g, written === DISCARD_ALL)) || null;
-  return globs.find((g) => matches(g, written) || g.replace(/\/\*\*$/, '').startsWith(written + '/')) || null;
+  return globs.find((g) => matches(g, written) || expandBraces(g).some((x) => x.replace(/\/\*\*$/, '').startsWith(written + '/'))) || null;
 }
 
 function dirty(root, glob, ignored) {
-  const spec = /[*?[{]/.test(glob) ? `:(glob)${glob}` : glob;
-  const out = git(root, ['status', '--porcelain', '--untracked-files=all', ...(ignored ? ['--ignored'] : []), '--', spec]);
+  const out = git(root, ['status', '--porcelain', '--untracked-files=all', ...(ignored ? ['--ignored'] : []), '--', ...pathspecs([glob])]);
   return out === null ? true : out.length > 0; // can't tell: assume it would
 }

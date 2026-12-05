@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { serialize, parse } from './frontmatter.js';
-import { redact, redactDeep, findSecrets, envSecrets, storeSecrets } from './secrets.js';
+import { redact, redactDeep, findSecrets, guardSecrets, storeSecrets } from './secrets.js';
 import { localDate } from './render.js';
 
 export const FORMAT = 1;
@@ -282,7 +282,7 @@ export function sweepLines(file, envValues, keep = null) {
 }
 
 export function openStore(project, { env = process.env } = {}) {
-  return new Store({ data: dataRoot(env), project, envValues: storeSecrets(project.root), guardValues: envSecrets(project.root) });
+  return new Store({ data: dataRoot(env), project, envValues: storeSecrets(project.root), guardValues: guardSecrets(project.root) });
 }
 
 // Lines for Claude Code's CLAUDE_ENV_FILE, so the nsit command finds this store from the Bash tool.

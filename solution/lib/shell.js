@@ -21,6 +21,7 @@ export function splitCommands(line) {
     if (c === '|') { push('|'); continue; }
     if (c === '&') { push('&'); continue; }
     if ((c === '(' || c === ')') && !cur.trim()) continue; // subshell parentheses
+    if (c === ')' && (cur.match(/\(/g) || []).length <= (cur.match(/\)/g) || []).length) continue; // closes a subshell opened earlier
     cur += c;
   }
   push(null);
@@ -47,10 +48,16 @@ export function words(text) {
 const WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'nohup', 'time', 'nice', 'xargs', 'npx', 'pnpx', 'bunx']);
 
 // argv of a simple command without leading assignments and wrappers; env holds the assignments.
+const KEYWORDS = new Set(['do', 'then', 'else', 'elif', 'if', 'while', 'until', '{', '!', 'time']);
+const ENDS = new Set(['done', 'fi', '}', 'esac', 'then', 'do', 'else']);
+
 export function simple(text) {
   let argv = words(text);
   const env = {};
   for (;;) {
+    while (argv.length && KEYWORDS.has(argv[0])) argv = argv.slice(1);
+    if (argv.length === 1 && ENDS.has(argv[0])) argv = [];
+    if (argv.length && argv[argv.length - 1] === '}') argv = argv.slice(0, -1);
     while (argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[0])) {
       const [k, v] = argv[0].split(/=(.*)/s); env[k] = v; argv = argv.slice(1);
     }
