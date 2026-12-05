@@ -61,7 +61,7 @@ export function classify(relPath, afterText = null) {
 // anyway (missing file or old_string) and there is nothing to judge but the new text itself.
 export function afterEdit(tool, input, absFile) {
   const before = fs.existsSync(absFile) ? readSafe(absFile) : '';
-  if (tool === 'Write') return { before, after: String(input.content ?? '') };
+  if (tool === 'Write') return { before, after: String(input.content ?? '').replace(/\r\n/g, '\n') };
   const apply = (text, e) => {
     const o = String(e.old_string ?? ''), n = String(e.new_string ?? '');
     if (!o) return text === '' ? n : null;

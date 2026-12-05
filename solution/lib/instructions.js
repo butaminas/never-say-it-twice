@@ -47,11 +47,12 @@ export function isAlwaysLoaded(root, rel) {
   return false;
 }
 
-export function readSafe(file) { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } }
+// Instruction files as text with \n line ends (a CRLF file reads the same; line numbers don't change).
+export function readSafe(file) { try { return fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'); } catch { return ''; } }
 
 // The `paths:` list of a rule file, if any (YAML list or inline array).
 export function ruleFrontmatter(text) {
-  const m = String(text).match(/^---\n([\s\S]*?)\n---/);
+  const m = String(text).replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
   if (!m) return {};
   const out = {};
   const lines = m[1].split('\n');

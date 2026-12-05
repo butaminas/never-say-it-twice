@@ -11,6 +11,7 @@ import { configDir } from './sweep.js';
 import { readSafe } from './instructions.js';
 
 const P = 'never-say-it-twice: ';
+const MAX_RULE_LINES = 15;
 
 export function deny(reason) {
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
@@ -114,62 +115,61 @@ export function checkWrite({ tool, input, cwd, root, data, envValues, transcript
     return { out: null };
   }
 
+  // A whole file being written (an /init, a rewrite) is not a rule being recorded: no wrong-home checks.
+  if (added.length > MAX_RULE_LINES) return { out: null };
+
+  // The wrong-home checks, each asked once; whatever trips is said in one refusal, not one per retry.
+  const found = [];
+  const ask = (check, why) => {
+    const keys = [`t:${p}:${check}:${shortHash(label, 8)}`, ...added.map((l) => `x:${check}:${shortHash(norm(l))}`)];
+    if (!keys.some((k) => refused.includes(k))) found.push({ why, keys });
+  };
+
   // A line `nsit place` printed for this file in this turn already passed the wrong-home checks.
   const placed = turn.placed_line && added.some((l) => shortHash(norm(l)) === turn.placed_line);
 
   if (!placed) {
     // 2. Temporary.
-    for (const l of added) {
-      const t = matched(TEMP, l);
-      if (t) {
-        const res = once('temp', `${P}the new line reads as temporary ("${t}"). In ${label} it would stay in force after it ends. Record it with: nsit remember --kind hold --until '<condition>' … so it ends by itself. If it is permanent after all, make the same edit again and it will go through.`);
-        if (res) return res;
-      }
-    }
+    const t = added.map((l) => matched(TEMP, l)).find(Boolean);
+    if (t) ask('temp', `It reads as temporary ("${t}"); in ${label} it would stay in force after it ends. Record it with nsit remember --kind hold --until '<condition>' … so it ends by itself.`);
     if (kind === 'always') {
       // 3. One kind of task or one moment.
-      for (const l of added) {
-        const m = matched(MOMENT, l) || matched(TASK, l);
-        if (m) {
-          const res = once('task', `${P}the new line is tied to one kind of task or one moment ("${m}"), and ${label} is loaded into every session. Record it with: nsit remember --kind task --task '<the kind of task>' … or --kind moment --before '<command>' … so it comes up only then. If it applies all the time, make the same edit again and it will go through.`);
-          if (res) return res;
-        }
-      }
+      const m = added.map((l) => matched(MOMENT, l) || matched(TASK, l)).find(Boolean);
+      if (m) ask('task', `It is tied to one kind of task or one moment ("${m}"), and ${label} is loaded into every session. Record it with nsit remember --kind task --task '<the kind of task>' … or --kind moment --before '<command>' … so it comes up only then.`);
       // 4. One folder.
       for (const l of added) {
         if (/`[^`]*\s[^`]*`/.test(l)) continue; // a line about a command stays project-wide
         const dir = folderOf(root, l);
-        if (dir) {
-          const target = ruleFileFor(root, `${dir}/**`).file;
-          const res = once('folder', `${P}the new line is about one folder (${dir}/), and ${label} is loaded into every session. Put it in ${target} with paths: "${dir}/**" so it loads only when files there are read; nsit place --where ${dir} prints the exact file. If it applies to the whole project, make the same edit again and it will go through.`);
-          if (res) return res;
-        }
+        if (!dir) continue;
+        const target = ruleFileFor(root, `${dir}/**`).file;
+        ask('folder', `It is about one folder (${dir}/), and ${label} is loaded into every session. Put it in ${target} with paths: "${dir}/**" so it loads only when files there are read; nsit place --where ${dir} prints the exact file.`);
+        break;
       }
     }
   }
 
   // 5. Provenance: a recorded rule carries who, the date and the reason.
-  if (turn.cue && turn.cue !== 'none') {
-    const bare = added.filter((l) => /^[-*]\s/.test(l) && !/\b\d{4}-\d{2}-\d{2}\b/.test(l));
-    if (bare.length) {
-      const res = once('prov', `${P}the new line has no name and date. A recorded rule carries who said it, the absolute date and the reason, so a later session can answer "why". nsit place prints the exact line (it turns "yesterday" into a date). If this edit isn't a recorded rule, make it again and it will go through.`);
-      if (res) return res;
-    }
+  if (turn.cue && turn.cue !== 'none' && added.some((l) => /^[-*]\s/.test(l) && !/\b\d{4}-\d{2}-\d{2}\b/.test(l))) {
+    ask('prov', 'It has no name and date. A recorded rule carries who said it, the absolute date and the reason, so a later session can answer "why"; nsit place prints the exact line (it turns "yesterday" into a date).');
   }
 
-  // 6. Near-duplicate: two versions of one rule.
+  // 6. Near-duplicate: two versions of one rule. Line numbers are the file's as it is on disk.
   const addedSet = new Set(added);
-  const here = stripFrontmatterWithOffset(edit.after).lines
-    .filter(({ line }) => line.trim() && !/^\s*#/.test(line) && !addedSet.has(line.trim()))
-    .map(({ n, line }) => ({ file: label, line: n, text: line }));
-  for (const l of added) {
-    for (const o of [...here, ...otherLines(root, label)]) {
-      if (!sameTopic(l, o.text)) continue;
-      const res = once('dup', `${P}this would leave two versions of one rule: ${o.file}, line ${o.line}, and the new line. Replace that line instead (one Edit whose old_string is the old line), or delete it in the same turn. If they are different rules, make the same edit again and it will go through.`);
-      if (res) return res;
-      break;
-    }
-  }
+  const others = [
+    ...stripFrontmatterWithOffset(edit.before).lines
+      .filter(({ line }) => line.trim() && !/^\s*#/.test(line) && !addedSet.has(line.trim()))
+      .map(({ n, line }) => ({ file: label, line: n, text: line })),
+    ...otherLines(root, label),
+  ];
+  const twin = (() => { for (const l of added) for (const o of others) if (sameTopic(l, o.text)) return o; return null; })();
+  if (twin) ask('dup', `It would leave two versions of one rule: ${twin.file}, line ${twin.line}, and the new line. Replace that line instead (one Edit whose old_string is the old line), or delete it in the same turn.`);
+
+  if (!found.length) return { out: null };
+  const body = found.length === 1 ? found[0].why : found.map((f) => `- ${f.why}`).join('\n');
+  return {
+    out: deny(`${P}nothing was written to ${label} yet. ${found.length === 1 ? '' : 'Before this goes in:\n'}${body}\nIf it is right as it is, make the same edit again and it will go through.`),
+    keys: found.flatMap((f) => f.keys),
+  };
   return { out: null };
 }
 

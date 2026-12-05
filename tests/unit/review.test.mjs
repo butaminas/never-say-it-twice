@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { project, session, denied, reasonOf } from './flow.mjs';
 import { cue } from '../../solution/lib/text.js';
+import { classify } from '../../solution/lib/native.js';
 
 const memDir = (s) => path.join(path.dirname(s.base.transcript_path), 'memory');
 
@@ -214,4 +215,44 @@ test('M7: lasting rules with "until" or "before merging" are placed, not sent to
   assert.equal(place("Don't touch the footer until the new-footer branch is merged", 'ui').status, 4, 'a hold is still a hold');
   assert.equal(place('Run npm run lint before every commit', 'all').status, 4, 'a moment is still a moment');
   assert.equal(place('For today, use port 4000', 'all').status, 4);
+});
+
+test('M2: one Write that trips several checks is refused once, with every reason', () => {
+  const root = project();
+  const s = session(root);
+  s.prompt('From now on, add these rules.');
+  const cm = path.join(root, 'CLAUDE.md');
+  const lines = ['- Run npm run lint before every commit.', "- Don't touch db/ until the migration branch is merged.", '- In ui/src/stores, keep one store per resource.', '- Tests sit next to the code as *.test.js files using node:test.'];
+  const w = { file_path: cm, content: read(cm) + lines.join('\n') + '\n' };
+  const first = s.pre('Write', w);
+  assert.ok(denied(first));
+  const why = reasonOf(first);
+  for (const re of [/temporary/, /one kind of task or one moment/, /one folder/, /no name and date/, /two versions of one rule: CLAUDE\.md, line 17/]) assert.match(why, re);
+  assert.equal(s.pre('Write', w), null, 'the same Write again goes through');
+});
+
+test('M3: a large instruction-file write is judged quickly and only for secrets', () => {
+  const root = project();
+  const s = session(root);
+  s.prompt('Run /init.');
+  const big = Array.from({ length: 400 }, (_, i) => `- Rule ${i}: keep module ${i} in ui/src/stores/m${i}.js until the rewrite.`).join('\n');
+  const t = Date.now();
+  assert.equal(s.pre('Write', { file_path: path.join(root, 'CLAUDE.md'), content: `# Pulse\n\n${big}\n` }), null);
+  assert.ok(Date.now() - t < 3000, `took ${Date.now() - t} ms`);
+});
+
+test('M8: a CRLF CLAUDE.md: the plugin\'s own line is replaced in place, a scoped rule stays scoped', () => {
+  const root = project();
+  const s = session(root);
+  s.prompt('From now on, commit messages are Conventional Commits without a scope.');
+  const placeIt = (text) => s.nsit('place', '--kind', 'convention', '--text', text, '--who', 'me', '--why', 'none', '--where', 'all');
+  const first = placeIt('Commit messages are Conventional Commits without a scope, like `fix: ...`');
+  const line = first.stdout.match(/^(- Commit messages.*)$/m)[1];
+  const cm = path.join(root, 'CLAUDE.md');
+  fs.writeFileSync(cm, (read(cm).trimEnd() + '\n' + line + '\n').replace(/\n/g, '\r\n'));
+  const second = placeIt('Commit messages are Conventional Commits with a scope, like `fix(api): ...`');
+  assert.match(second.stdout, /earlier version/);
+  fs.mkdirSync(path.join(root, '.claude/rules'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.claude/rules/ui.md'), '---\r\npaths:\r\n  - "ui/**"\r\n---\r\n- No axios.\r\n');
+  assert.equal(classify('.claude/rules/ui.md', read(path.join(root, '.claude/rules/ui.md'))), 'scoped');
 });
