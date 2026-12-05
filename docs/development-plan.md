@@ -54,7 +54,7 @@ The user's fixed decisions are in the memory notes and in `docs/team-memory.md`.
 | The memory is | Home | Brought up by |
 |---|---|---|
 | A lasting rule for the whole repo, with who, when (absolute date) and why on the line | `CLAUDE.md`. Replaces an older line on the topic, keeping the original words where possible | Claude Code |
-| The same, for one folder | `.claude/rules/<topic>.md` with `paths:` | Claude Code, when files there are read |
+| The same, for one folder | `.claude/rules/<folder>.md` with `paths:` (named after the folder, so one folder's rules share one file and a file name never carries a rule's words) | Claude Code, when files there are read |
 | A lesson about a command | `CLAUDE.md`, merged into the line about that command ("Run the tests with `npm test` — build the UI first: …"). **Never a `paths:` rule** | Claude Code |
 | For one kind of task | A generated project skill, plus a command trigger as fallback (e.g. the first `git tag` is denied once with the rule) | The skill listing; PreToolUse |
 | For one moment ("before any commit") | Store `moment`: a trigger command and a precondition | PreToolUse: deny until the precondition has run. `lint && git commit` in one command passes. Deny-once when the precondition isn't a command. Suspended and flagged if the precondition can't run |
@@ -135,7 +135,7 @@ Only as a last resort, off by default: a model call, documented in the README.
   - Budget: our own code under 15 ms; the whole hook under 150 ms p95, including Node's start.
 - **Tests:**
   - Unit tests (`node --test`) run in Docker on `node:22.0.0`, `22`, `23`, `24`, `25` and `26`. Docker is running here.
-  - A GitHub Actions matrix (22, 24, 26 on Ubuntu and macOS) runs on every push.
+  - A GitHub Actions matrix (22.0.0, 22, 24, 26 on Ubuntu) runs on every push; macOS is covered by local runs, and every version 22–26 by `tests/node-matrix.sh` in Docker.
   - One scenario smoke run uses Node 22.23.5 (installed with nvm).
   - The README lists exactly what passed.
 - **APIs:** none that print experimental warnings on 22, so no `fs.glob` or `path.matchesGlob`. The glob matcher is our own.

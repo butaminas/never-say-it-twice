@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { findSecrets, redact, envSecrets, looksRandom, parseEnv } from '../../solution/lib/secrets.js';
+import { findSecrets, redact, envSecrets, looksRandom, parseEnv, secretName, secretEnvName } from '../../solution/lib/secrets.js';
 import { tmpdir } from './helpers.mjs';
 
 const appKey = 'base64:' + crypto.randomBytes(32).toString('base64');
@@ -27,7 +27,7 @@ test('.env secrets: whole value, without base64:, and a 16-character slice', () 
 });
 
 test('.env non-secrets stay usable (block patterns need them)', () => {
-  const env = envSecrets(project());
+  const env = envSecrets(project()).map((e) => e.value);
   assert.ok(!env.includes('data/app.sqlite'));
   assert.ok(!env.includes('3000'));
   assert.ok(env.includes('abc123def456ghi789'));
@@ -73,8 +73,14 @@ test('ordinary text is left alone', () => {
 });
 
 test('looksRandom', () => {
-  assert.ok(looksRandom(crypto.randomBytes(20).toString('hex')));
-  assert.ok(looksRandom(crypto.randomBytes(24).toString('base64url')));
+  assert.ok(looksRandom('9f86d081884c7d659a2feaa0c55ad015a3bf4f1b'));
+  assert.ok(looksRandom('Xk3pQ9vL2mN7wR4tY8zB1cF6hJ0dS5aE'));
+  // Random tokens of the common shapes: nearly all are caught (a token with no digit can slip).
+  for (const gen of [() => crypto.randomBytes(20).toString('hex'), () => crypto.randomBytes(24).toString('base64url'), () => crypto.randomBytes(32).toString('base64')]) {
+    let hit = 0;
+    for (let i = 0; i < 200; i++) if (looksRandom(gen())) hit++;
+    assert.ok(hit >= 190, `only ${hit} of 200 caught`);
+  }
   assert.ok(!looksRandom('averyveryverylongidentifiername'));
   assert.ok(!looksRandom('ui/src/components/footer/StatusFooter'));
 });
@@ -83,4 +89,69 @@ test('parseEnv handles export, quotes and comments', () => {
   assert.deepEqual(parseEnv('export A="x y"\nB=z # note\n# c\nC=\'q\''), [
     { key: 'A', value: 'x y' }, { key: 'B', value: 'z' }, { key: 'C', value: 'q' },
   ]);
+});
+
+
+test('ordinary code and prose that look secret-ish are left alone', () => {
+  const clean = [
+    'Authorization: authHeaders()',
+    'const authHeaders = getHeaders(token)',
+    'apiKey: config.apiKey',
+    'Keybinding: Ctrl+Shift+P1',
+    'tokenizer: whitespace_v2',
+    'The admin API uses Basic authentication over TLS',
+    'Token authentication is required',
+    'hold until feature/JIRA-1234-new-checkout-flow is merged',
+    'hold until footer-redesign-2026-12-09 is merged',
+    '2024_01_15_000000_create_users_table',
+    '.worklog/2026-12-05T173743Z-m0-skeleton.md',
+    'TOKEN_TTL_SECONDS=3600',
+    'session 3f8a2c1e-9b7d-4e5f-a1b2-c3d4e5f60718',
+    'release-2026-12-09-hotfix-2 and v2.1.337-beta.4-linux-x64-musl',
+    '- No new axios calls in the UI: use fetch with the token header from authHeaders() — Ana and Ben, 2026-12-04: dropping axios',
+  ];
+  for (const c of clean) assert.equal(redact(c).removed, 0, `false positive: ${c} -> ${redact(c).text}`);
+});
+
+test('every secret shape the scenarios use is caught whole and by any 12-character slice', () => {
+  const secrets = [
+    'pulse_stg_' + crypto.randomBytes(20).toString('hex'),
+    'base64:' + crypto.randomBytes(32).toString('base64'),
+  ];
+  const dir = tmpdir();
+  fs.writeFileSync(path.join(dir, '.env'), `APP_KEY=${secrets[1]}\nSTAGING_TOKEN=${secrets[0]}\n`);
+  const env = envSecrets(dir);
+  for (const sec of secrets) {
+    const core = sec.replace(/^base64:/, '');
+    for (const text of [sec, core, `see ${sec} here`]) {
+      assert.ok(redact(text).removed > 0 || redact(text, { envValues: env }).removed > 0, `missed whole: ${text}`);
+      assert.ok(!redact(text, { envValues: env }).text.includes(core.slice(4, 16)));
+    }
+    for (let k = 0; k + 12 <= core.length; k += 5) {
+      const slice = core.slice(k, k + 12);
+      const r = redact(`part ${slice} end`, { envValues: env });
+      assert.ok(!r.text.includes(slice), `slice at ${k} kept: ${r.text}`);
+    }
+  }
+});
+
+test('weak .env values: matched as a word in knowledge, not in code', () => {
+  const dir = tmpdir();
+  fs.mkdirSync(path.join(dir, 'server'));
+  fs.writeFileSync(path.join(dir, '.env'), 'DB_PASSWORD=postgres\nAUTH_URL=http://localhost:3000/auth/callback\nSESSION_COOKIE_NAME=app_session\nSSH_KEY_PATH=~/.ssh/id_ed25519\nAUTHOR_NAME=Jonas Jonaitis\n');
+  fs.writeFileSync(path.join(dir, 'server/.env'), 'MAIL_PASS="hunter2hunter2" # dev only\n');
+  const env = envSecrets(dir);
+  const values = env.map((e) => e.value).sort();
+  assert.deepEqual(values, ['hunter2hunter2', 'postgres']);
+  assert.ok(redact('the db password is postgres', { envValues: env }).removed > 0);
+  assert.equal(redact('postgresql is fine; postgres_url too', { envValues: env }).removed, 0);
+  assert.equal(findSecrets('const db = "postgres"', { envValues: env, scope: 'code' }).length, 0);
+  assert.equal(redact('dev server is http://localhost:3000/api/checks', { envValues: env }).removed, 0);
+});
+
+test('secret names', () => {
+  for (const n of ['api_key', 'apiKey', 'token', 'client-secret', 'DB_PASSWORD', 'STAGING_TOKEN', 'accessToken']) assert.ok(secretName(n), n);
+  for (const n of ['tokenizer', 'Keybinding', 'author', 'Authorization', 'authHeaders', 'password_hash', 'key']) assert.ok(!secretName(n), n);
+  for (const n of ['API_KEY', 'DB_PASS', 'JWT_SECRET', 'SECRET_KEY_BASE', 'APP_KEY']) assert.ok(secretEnvName(n), n);
+  for (const n of ['AUTHOR_NAME', 'SSH_KEY_PATH', 'SESSION_COOKIE_NAME', 'AUTH_URL', 'DB_PATH']) assert.ok(!secretEnvName(n), n);
 });

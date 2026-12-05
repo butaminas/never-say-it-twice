@@ -10,6 +10,10 @@ event=$1
 data=${CLAUDE_PLUGIN_DATA:-}
 input=$(cat)
 
+# Fast path: nothing to do for a Read yet, so don't start Node. (Claude Code sends compact JSON and
+# escapes quotes inside values, so a command's text can't fake this match.)
+case "$event" in PreToolUse|PostToolUse) case "$input" in *'"tool_name":"Read"'*) exit 0 ;; esac ;; esac
+
 candidates() {
   printf '%s\n' "${NSIT_NODE:-}"
   [ -n "$data" ] && [ -f "$data/node-path" ] && head -n 1 "$data/node-path"
@@ -21,8 +25,9 @@ list=$(candidates)
 while IFS= read -r c; do
   [ -n "$c" ] && [ -x "$c" ] || continue
   printf '%s' "$input" | "$c" "$root/lib/entry.cjs" hook "$event"
-  [ $? -eq 86 ] && continue   # 86: this Node is too old, try the next
-  exit 0                      # a hook never fails the tool call or the session
+  # entry.cjs exits 0 for every hook it ran. Anything else (86: too old; 126/127: a version manager's
+  # shim with no version set) means this Node didn't run it: try the next.
+  [ $? -eq 0 ] && exit 0
 done <<EOF_LIST
 $list
 EOF_LIST

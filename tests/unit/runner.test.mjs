@@ -38,6 +38,28 @@ test('a too-old Node is skipped for the next candidate', () => {
   assert.ok(fs.existsSync(path.join(data, 'projects')), 'a working Node ran the hook');
 });
 
+test('a broken shim (exit 126) is skipped for the next candidate', () => {
+  const proj = tmpdir(); gitRepo(proj);
+  const data = tmpdir(), bin = tmpdir();
+  const shim = path.join(bin, 'node');
+  fs.writeFileSync(shim, '#!/bin/sh\necho "No version is set" >&2\nexit 126\n'); fs.chmodSync(shim, 0o755);
+  const r = runHook('SessionStart', { session_id: 's3', cwd: proj, source: 'startup' },
+    { CLAUDE_PLUGIN_DATA: data, NSIT_NODE: shim, CLAUDE_PROJECT_DIR: proj });
+  assert.equal(r.status, 0);
+  assert.ok(fs.existsSync(path.join(data, 'projects')), 'a working Node ran the hook');
+  const out = execFileSync(path.join(SOLUTION, 'scripts/nsit'), ['status'], { cwd: proj, encoding: 'utf8', env: { ...process.env, NSIT_DATA: data, NSIT_NODE: shim } });
+  assert.match(out, /memories: 0 active/);
+});
+
+test('a Read needs no Node at all', () => {
+  const r = spawnSync('/bin/sh', [path.join(SOLUTION, 'hooks/run.sh'), 'PreToolUse'], {
+    input: '{"session_id":"s","tool_name":"Read","tool_input":{"file_path":"/x"}}', encoding: 'utf8',
+    env: { ...process.env, CLAUDE_PLUGIN_DATA: tmpdir(), NSIT_NODE: '/nonexistent', PATH: '/nonexistent' },
+  });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, '');
+});
+
 test('bad input never fails a hook', () => {
   const r = spawnSync('sh', [path.join(SOLUTION, 'hooks/run.sh'), 'PreToolUse'], {
     input: 'not json', encoding: 'utf8', env: { ...process.env, CLAUDE_PLUGIN_DATA: tmpdir() },

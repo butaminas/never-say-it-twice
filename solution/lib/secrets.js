@@ -3,8 +3,11 @@
 // about to write into instruction files.
 //
 // Three kinds of evidence:
-//   1. Values from the project's .env files whose key looks secret or whose value looks random.
-//      Matched whole, without a `base64:` prefix, and by any 12-character window (a slice still leaks).
+//   1. Values from the project's .env files. A *strong* value (random-looking, base64:, or long and
+//      mixed) is matched whole, without a `base64:` prefix, and by any 12-character window (a slice
+//      still leaks), everywhere. A *weak* one (a short value under a secret-sounding name, such as
+//      DB_PASSWORD=postgres) is matched whole, as a word, in knowledge only: the store, instruction
+//      files, skills and auto memory. In ordinary code a word like `postgres` is not a leak.
 //   2. Known shapes: provider key prefixes, JWTs, PEM private keys, credentials in URLs, bearer
 //      tokens, `NAME_TOKEN=value` assignments.
 //   3. Long random-looking tokens (high entropy, letters mixed with digits).
@@ -15,7 +18,25 @@ import path from 'node:path';
 
 export const REMOVED = '[removed]';
 const WINDOW = 12;
-const SECRET_KEY = /(KEY|TOKEN|SECRET|PASSW|PASS\b|PWD|AUTH|CREDENTIAL|PRIVATE|DSN|COOKIE|SALT|SIGNATURE|CERT)/i;
+const SECRET_WORD = /(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|AUTH|CREDENTIALS?|PRIVATE|DSN|COOKIE|SALT|SIGNATURE|CERT)$/i;
+const NOT_SECRET_SUFFIX = /_(?:NAME|PATH|URL|URI|FILE|DIR|TTL|LENGTH|LEN|HEADER|DRIVER|GUARD|HOST|PORT|TYPE|MODE|ENABLED|TIMEOUT|EXPIRY|EXPIRES|ID_FIELD|ALGO|ALGORITHM)$/i;
+
+// Does an .env name say its value is secret? A segment must end with the word: API_KEY, DB_PASS,
+// JWT_SECRET, SECRET_KEY_BASE, APIKEY. Not AUTHOR_NAME, SSH_KEY_PATH, SESSION_COOKIE_NAME.
+export function secretEnvName(name) {
+  if (NOT_SECRET_SUFFIX.test(name)) return false;
+  return String(name).split(/[_.]+/).some((seg) => SECRET_WORD.test(seg));
+}
+
+// Does a code or config name say its value is secret? The *last* word of the name must be one:
+// api_key, apiKey, token, client-secret, DB_PASSWORD. Not tokenizer, Keybinding, author,
+// Authorization, authHeaders, password_hash.
+const LAST_WORDS = new Set(['key', 'apikey', 'token', 'secret', 'password', 'passwd', 'pwd', 'pass', 'auth', 'credential', 'credentials', 'private', 'dsn']);
+export function secretName(name) {
+  const words = String(name).replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[\s_.-]+/).filter(Boolean);
+  const last = (words[words.length - 1] || '').toLowerCase();
+  return LAST_WORDS.has(last) && !(words.length === 1 && last === 'key');
+}
 const TOKEN_CHARS = /[A-Za-z0-9_\-+/=]/;
 
 const SHAPES = [
@@ -34,8 +55,8 @@ const SHAPES = [
 // Groups: 1 = the part kept, 2 = the secret.
 const KEEP_PREFIX = [
   /([a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)([^\s@/]{3,})(?=@)/gi,                  // a password inside a URL, before the @
-  /(\b(?:Bearer|Basic|Token)\s+)([A-Za-z0-9._~+/=-]{12,})/g,                 // Authorization headers
-  /(\b[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|AUTH|CREDENTIALS?|PRIVATE|DSN)[A-Za-z0-9_]*["']?\s*[:=]\s*["']?)([^\s"'`,;]{8,})/gi,
+  /(\b(?:Bearer|Basic|Token)\s+)((?=[A-Za-z0-9._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{12,}|[A-Za-z0-9._~+/=-]{20,})/g, // Authorization headers
+  /(\b([A-Za-z][A-Za-z0-9_.-]*)["']?\s*[:=]\s*["']?)([^\s"'`,;]{8,})/g,  // name = value, when the name says secret
 ];
 
 export function entropy(s) {
@@ -46,12 +67,19 @@ export function entropy(s) {
   return h;
 }
 
-// Does this token look like a random secret rather than a word, a path or an identifier?
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Does this token look like a random secret rather than a word, a path, a UUID or an identifier?
+// Segments of only letters or only digits (words, dates, ticket numbers) don't count as random.
 export function looksRandom(token) {
-  const t = token.replace(/^[/=]+|[/=]+$/g, '');
-  if (t.length < 20) return false;
-  if (t.includes('/') && t.split('/').every((seg) => seg.length < 16)) return false; // a path
+  const t = String(token).replace(/^[/=]+|[/=]+$/g, '');
+  if (t.length < 20 || UUID.test(t)) return false;
   if (/^(\/|~\/|\.\.?\/)/.test(token) && (token.match(/\//g) || []).length >= 2) return false; // an absolute path
+  if (/^[A-Za-z_][A-Za-z0-9_]*=\d+$/.test(t)) return false; // NAME=number
+  const segs = t.split(/[-_/.+=]+/).filter(Boolean);
+  const core = segs.filter((x) => !/^[A-Za-z]+$/.test(x) && !/^\d+$/.test(x)).join('');
+  const words = segs.filter((x) => /^(?:[A-Z]?[a-z]{2,}|[A-Z]{3,})$/.test(x)).length;
+  if (core.length < 16 && (words >= 2 || segs.every((x) => x.length < 12))) return false;
   const digits = (t.match(/[0-9]/g) || []).length;
   const upper = /[A-Z]/.test(t), lower = /[a-z]/.test(t);
   if (!digits || !(upper || lower)) return false;
@@ -60,9 +88,19 @@ export function looksRandom(token) {
   return upper && lower && t.length >= 24 && h >= 3.5;
 }
 
+// A strong .env value: one that can't be an ordinary word, wherever it shows up.
+export function strongValue(v) {
+  if (/^base64:/.test(v) || looksRandom(v)) return true;
+  if (v.length < 16 || /[\s/.:]/.test(v)) return false;
+  const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((re) => re.test(v)).length;
+  return classes >= 3;
+}
+
 function credentialLike(v) {
   if (/^(true|false|null|none|required|optional|enabled|disabled|undefined)$/i.test(v)) return false;
   if (/^(process\.env|env\(|\$\{?|<|\[)/.test(v)) return false; // a reference, not a value
+  if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\((?:[^()]*)\)?$/.test(v)) return false; // a call: authHeaders()
+  if (/^[a-z_$][A-Za-z_$]*(?:\.[A-Za-z_$][A-Za-z_$]*)+$/.test(v)) return false; // a member: config.apiKey
   return /[0-9]/.test(v) || (/[A-Z]/.test(v) && /[a-z]/.test(v)) || v.length >= 16;
 }
 
@@ -76,35 +114,56 @@ export function parseEnv(text) {
     const m = raw.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*=\s*(.*)$/);
     if (!m) continue;
     let value = m[2].trim();
-    if (/^(['"]).*\1$/.test(value)) value = value.slice(1, -1);
+    const q = value.match(/^(['"])(.*?)\1(?:\s+#.*)?$/);
+    if (q) value = q[2];
     else value = value.replace(/\s+#.*$/, '');
     out.push({ key: m[1], value });
   }
   return out;
 }
 
-// Secret values from every .env* file in `root` (not .env.example and friends, which hold no values).
+const ENV_SKIP = new Set(['node_modules', 'vendor', '.git', 'dist', 'build', '.venv', 'venv', 'target', '.next']);
+
+function envFiles(root) {
+  const out = [];
+  const walk = (dir, depth) => {
+    let entries;
+    try { entries = fs.readdirSync(path.join(root, dir), { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (out.length >= 20) return;
+      const rel = dir ? `${dir}/${e.name}` : e.name;
+      if (e.isFile() && /^\.env(\..+)?$/.test(e.name) && !/\.(example|sample|template|dist)$/.test(e.name)) out.push(rel);
+      else if (e.isDirectory() && depth < 2 && !ENV_SKIP.has(e.name)) walk(rel, depth + 1);
+    }
+  };
+  walk('', 0);
+  return out;
+}
+
+// Values from the project's .env files (root and two levels down; not .env.example and friends),
+// as [{value, strong}]. Ordinary settings (paths, ports, URLs without credentials) are left out.
 export function envSecrets(root) {
   if (!root) return [];
-  let files;
-  try { files = fs.readdirSync(root).filter((f) => /^\.env(\..+)?$/.test(f) && !/\.(example|sample|template|dist)$/.test(f)); }
-  catch { return []; }
+  const files = envFiles(root);
   const stamp = files.map((f) => { try { return f + ':' + fs.statSync(path.join(root, f)).mtimeMs; } catch { return f; } }).join('|');
   const cached = envCache.get(root);
   if (cached && cached.stamp === stamp) return cached.values;
-  const values = new Set();
+  const values = new Map();
+  const add = (value, strong) => { if (!values.has(value) || strong) values.set(value, strong); };
   for (const f of files) {
     let text;
     try { text = fs.readFileSync(path.join(root, f), 'utf8'); } catch { continue; }
     for (const { key, value } of parseEnv(text)) {
       if (value.length < 8) continue;
-      if (!SECRET_KEY.test(key) && !looksRandom(value) && !/^base64:/.test(value)) continue;
-      values.add(value);
+      const strong = strongValue(value);
+      if (!strong && !secretEnvName(key)) continue;
+      if (!strong && /^[a-z][a-z0-9+.-]*:\/\/[^\s:@]+$/i.test(value)) continue; // a URL without credentials
+      add(value, strong);
       const bare = value.replace(/^base64:/, '');
-      if (bare !== value && bare.length >= 8) values.add(bare);
+      if (bare !== value && bare.length >= 8) add(bare, true);
     }
   }
-  const list = [...values];
+  const list = [...values].map(([value, strong]) => ({ value, strong }));
   envCache.set(root, { stamp, values: list });
   return list;
 }
@@ -117,11 +176,29 @@ function expandToken(text, start, end) {
   return [start, end];
 }
 
-// Returns [{start, end, kind}] sorted, merged.
-export function findSecrets(text, { envValues = [] } = {}) {
+const isTokenChar = (ch) => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
+
+// Returns [{start, end, kind}] sorted, merged. envValues: strings (strong) or {value, strong}.
+// scope 'knowledge' (default) also matches weak .env values; scope 'code' doesn't.
+export function findSecrets(text, { envValues = [], scope = 'knowledge' } = {}) {
   const s = String(text);
   const spans = [];
-  for (const v of envValues) {
+  const strong = [], weak = [];
+  for (const e of envValues) {
+    if (typeof e === 'string') strong.push(e);
+    else if (e.strong) strong.push(e.value);
+    else weak.push(e.value);
+  }
+  if (scope === 'knowledge') {
+    for (const v of weak) {
+      let i = s.indexOf(v);
+      while (i >= 0) {
+        if (!isTokenChar(s[i - 1]) && !isTokenChar(s[i + v.length])) spans.push([i, i + v.length, 'env']);
+        i = s.indexOf(v, i + 1);
+      }
+    }
+  }
+  for (const v of strong) {
     let i = s.indexOf(v);
     while (i >= 0) { spans.push([i, i + v.length, 'env']); i = s.indexOf(v, i + 1); }
     if (v.length >= WINDOW) {
@@ -135,11 +212,15 @@ export function findSecrets(text, { envValues = [] } = {}) {
   for (const re of SHAPES) for (const m of s.matchAll(re)) spans.push([m.index, m.index + m[0].length, 'shape']);
   KEEP_PREFIX.forEach((re, n) => {
     for (const m of s.matchAll(re)) {
-      // For `name = value` in prose ("auth: required"), only a value that looks like a credential counts.
-      if (n === 2 && !credentialLike(m[2])) continue;
-      if (n === 2 && /^["']?key["']?\s*[:=]/.test(m[1])) continue; // a bare lowercase "key" is usually not a credential
+      let value = m[2];
+      if (n === 2) {
+        // `name = value`: only when the name says secret and the value looks like a credential.
+        if (!secretName(m[2])) continue;
+        value = m[3];
+        if (!credentialLike(value)) continue;
+      }
       const start = m.index + m[1].length;
-      spans.push([start, start + m[2].length, 'assignment']);
+      spans.push([start, start + value.length, 'assignment']);
     }
   });
   for (const m of s.matchAll(/[A-Za-z0-9_\-+/=]{20,}/g)) if (looksRandom(m[0])) spans.push([m.index, m.index + m[0].length, 'random']);

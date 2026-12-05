@@ -52,6 +52,8 @@ export class Store {
     this.dir = path.join(data, 'projects', project.key);
     this.memDir = path.join(this.dir, 'memories');
     this.envValues = envValues;
+    // A store written by a newer version of the plugin is left alone: every write becomes a no-op.
+    this.readOnly = (readJson(path.join(this.dir, 'project.json'), {}).format || 0) > FORMAT;
   }
 
   // --- filtering -------------------------------------------------------------------------------
@@ -61,8 +63,16 @@ export class Store {
     if (findSecrets(text, { envValues: this.envValues }).length) throw new SecretError('refused: the text still looks like it holds a secret');
   }
   safeWrite(file, text) {
+    if (this.readOnly) return;
     this.assertClean(text);
     atomicWrite(file, text);
+  }
+  // Fields that steer the plugin (a hold's condition, a block's pattern) must never be half-redacted:
+  // refuse the write instead of keeping "[removed]" where a condition was.
+  cleanMeta(meta) {
+    const r = redactDeep(meta, { envValues: this.envValues });
+    if (r.removed) throw new SecretError('refused: a field holds what looks like a secret');
+    return r.value;
   }
 
   // --- locking ---------------------------------------------------------------------------------
@@ -72,7 +82,14 @@ export class Store {
     for (let i = 0; ; i++) {
       try { fs.mkdirSync(lock); break; } catch (e) {
         if (e.code !== 'EEXIST') throw e;
-        try { if (Date.now() - fs.statSync(lock).mtimeMs > 10000) { fs.rmSync(lock, { recursive: true, force: true }); continue; } } catch { continue; }
+        try {
+          if (Date.now() - fs.statSync(lock).mtimeMs > 10000) {
+            // Rename first: of two processes that saw the same stale lock, only one rename succeeds.
+            const grave = `${lock}.stale.${process.pid}.${crypto.randomBytes(3).toString('hex')}`;
+            try { fs.renameSync(lock, grave); fs.rmSync(grave, { recursive: true, force: true }); } catch { /* the other one won */ }
+            continue;
+          }
+        } catch { continue; }
         if (i > 100) throw new Error('store is locked');
         sleep(20);
       }
@@ -82,6 +99,7 @@ export class Store {
 
   // --- project ---------------------------------------------------------------------------------
   saveProject() {
+    if (this.readOnly) return;
     const file = path.join(this.dir, 'project.json');
     const prev = readJson(file, {});
     const next = this.clean({ ...prev, ...this.project, format: FORMAT, first_seen: prev.first_seen || new Date().toISOString() });
@@ -99,7 +117,7 @@ export class Store {
 
   write(meta, body = '') {
     const now = new Date();
-    const full = this.clean({
+    const full = this.cleanMeta({
       format: FORMAT,
       id: meta.id || newId(now),
       status: 'active',
@@ -143,7 +161,7 @@ export class Store {
       const cur = this.read(id);
       if (!cur) throw new Error(`no memory ${id}`);
       if (cur.meta.format > FORMAT) throw new Error(`memory ${id} was written by a newer version`);
-      const meta = this.clean({ ...cur.meta, ...patch, id: cur.meta.id });
+      const meta = this.cleanMeta({ ...cur.meta, ...patch, id: cur.meta.id });
       this.safeWrite(this.memoryFile(id), serialize(meta, cur.body));
       return { meta, body: cur.body };
     });
@@ -162,6 +180,15 @@ export class Store {
     if (!/^[a-z0-9-]+$/.test(name)) throw new Error('bad state name');
     this.safeWrite(path.join(this.dir, 'state', name + '.json'), JSON.stringify(this.clean(value)) + '\n');
   }
+  // Read, change and write in one locked step (hooks run in parallel). fn may mutate or return a new value.
+  updateState(name, fn, fallback = {}) {
+    return this.withLock(() => {
+      const cur = this.getState(name, fallback);
+      const next = fn(cur) ?? cur;
+      this.setState(name, next);
+      return next;
+    });
+  }
 
   // --- per-session scratch ---------------------------------------------------------------------
   sessionFile(sessionId) {
@@ -172,6 +199,14 @@ export class Store {
   setSession(sessionId, value) {
     this.safeWrite(this.sessionFile(sessionId), JSON.stringify(this.clean(value)) + '\n');
   }
+  updateSession(sessionId, fn) {
+    return this.withLock(() => {
+      const cur = this.getSession(sessionId);
+      const next = fn(cur) ?? cur;
+      this.setSession(sessionId, next);
+      return next;
+    });
+  }
   pruneSessions() {
     const dir = path.join(this.dir, 'sessions');
     let names;
@@ -181,6 +216,25 @@ export class Store {
       try { if (fs.statSync(path.join(dir, f)).mtimeMs < cutoff) fs.rmSync(path.join(dir, f), { force: true }); } catch { /* gone */ }
     }
   }
+}
+
+// A short hash for ids that are not secrets but look random (prompt ids, file names): 12 hex characters
+// pass the secret filter, a UUID or a 40-character SHA doesn't.
+export function shortHash(value, n = 12) {
+  return crypto.createHash('sha256').update(String(value)).digest('hex').slice(0, n);
+}
+
+// The project's identity (git common dir, origin, root commit) costs four git calls. SessionStart
+// works it out and caches it; the other hooks read the cache.
+function identityFile(data, dir) { return path.join(data, 'cache', `id-${shortHash(dir, 16)}.json`); }
+export function readIdentity(data, dir) {
+  const id = readJson(identityFile(data, dir), null);
+  return id && id.key && id.root ? id : null;
+}
+export function writeIdentity(data, dir, project) {
+  const text = JSON.stringify(project) + '\n';
+  if (findSecrets(text).length) return; // a project path that looks like a secret: just don't cache it
+  atomicWrite(identityFile(data, dir), text);
 }
 
 export function openStore(project, { env = process.env } = {}) {

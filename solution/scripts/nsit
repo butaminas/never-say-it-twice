@@ -21,7 +21,7 @@ while IFS= read -r c; do
   [ -n "$c" ] && [ -x "$c" ] || continue
   "$c" "$root/lib/entry.cjs" cli "$@" <&3
   rc=$?
-  [ "$rc" -eq 86 ] && continue
+  case $rc in 86|126|127) continue ;; esac   # too old, or a shim that couldn't run: try the next
   exit "$rc"
 done <<EOF_LIST
 $list

@@ -11,13 +11,17 @@ const HELP = `nsit: project memory for Claude Code (never-say-it-twice)
   nsit help            this text
 `;
 
-function parseArgs(argv) {
+const BOOLEAN = new Set(['all', 'as-is', 'json']);
+
+// --flag value, --flag=value; boolean flags never take a value (so `--all hold` keeps `hold`).
+export function parseArgs(argv) {
   const pos = [], opt = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith('--')) {
       const [k, v] = a.slice(2).split(/=(.*)/s);
-      if (v !== undefined) opt[k] = v;
+      if (BOOLEAN.has(k)) opt[k] = v === undefined ? true : !/^(0|false|no)$/i.test(v);
+      else if (v !== undefined) opt[k] = v;
       else if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) opt[k] = argv[++i];
       else opt[k] = true;
     } else pos.push(a);
@@ -62,4 +66,3 @@ export async function main(argv) {
   return cmd({ pos, opt });
 }
 
-export { parseArgs };
