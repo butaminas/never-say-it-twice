@@ -10,9 +10,15 @@ event=$1
 data=${CLAUDE_PLUGIN_DATA:-}
 input=$(cat)
 
-# Fast path: nothing to do for a Read yet, so don't start Node. (Claude Code sends compact JSON and
-# escapes quotes inside values, so a command's text can't fake this match.)
-case "$event" in PreToolUse|PostToolUse) case "$input" in *'"tool_name":"Read"'*) exit 0 ;; esac ;; esac
+# Fast path: a Read only matters while some project has a hold (a marker in hot/), so otherwise don't
+# start Node. (Claude Code sends compact JSON and escapes quotes inside values, so a command's text
+# can't fake this match.)
+case "$event" in PreToolUse|PostToolUse)
+  case "$input" in *'"tool_name":"Read"'*)
+    [ "$event" = PostToolUse ] && exit 0
+    [ -n "$data" ] && [ -n "$(ls -A "$data/hot" 2>/dev/null)" ] || exit 0 ;;
+  esac ;;
+esac
 
 candidates() {
   printf '%s\n' "${NSIT_NODE:-}"

@@ -8,13 +8,16 @@ import { place, resolveWho, resolveWhen, Refusal } from './place.js';
 import { provenanceLines } from './native.js';
 import { findSecrets } from './secrets.js';
 import { PROV, rulePart, normLine } from './text.js';
+import { parseUntil, conditionMet } from './rules.js';
 
 const HELP = `nsit: project memory for Claude Code (never-say-it-twice)
 
   nsit place --kind decision|convention|lesson --text '…' --who '…' [--when '…'] --why '…' --where <folder>|all
       Where a lasting rule goes and the exact line to write. Writes nothing itself.
   nsit remember --kind hold|task|moment --text '…' --who '…' [--when '…'] --why '…'
-      [--until '<condition>' --paths '<glob>'] [--task '<kind of task>'] [--before '<command>']
+      hold:   --until '<what ends it>' --paths '<glob>[,<glob>]'
+      task:   --task '<the kind of task, in the words people use>' [--trigger '<command>[,<command>]']
+      moment: --before '<command>' --run '<the command that must run first>'
       Keeps a rule that ends or applies only at one moment. The plugin brings it up by itself.
   nsit end <id> --why '…'        a kept rule no longer applies
   nsit list [--all] [--kind k]    what is recorded (--all includes ended ones)
@@ -59,7 +62,7 @@ const err = (s) => process.stderr.write(s.endsWith('\n') ? s : s + '\n');
 const KEPT = {
   hold: { need: ['until', 'paths'], msg: "nsit remember: a hold needs --until '<what ends it: a branch merged, a date, a file that appears>' and --paths '<what it covers>'" },
   task: { need: ['task'], msg: 'nsit remember: a task rule needs --task \'<the kind of task it is for, e.g. "cutting a version">\'' },
-  moment: { need: ['before'], msg: 'nsit remember: a moment rule needs --before \'<the command it must come before, e.g. "git commit">\'' },
+  moment: { need: ['before', 'run'], msg: 'nsit remember: a moment rule needs --before \'<the command it comes before, e.g. "git commit">\' and --run \'<the command that must run first>\'' },
 };
 
 const commands = {
@@ -94,18 +97,28 @@ const commands = {
     if (KEPT[kind].need.some((k) => !opt[k] || opt[k] === true)) throw new Refusal(2, KEPT[kind].msg);
     const said = resolveWhen(opt.when ?? 'today');
     if (!said) throw new Refusal(2, `nsit remember: --when '${opt.when}' is not a day I can resolve. Use today, yesterday, 'N days ago', a weekday name, or YYYY-MM-DD.`);
-    const fields = [opt.text, opt.who, opt.why, opt.until, opt.paths, opt.task, opt.before].filter((x) => typeof x === 'string');
+    const fields = [opt.text, opt.who, opt.why, opt.until, opt.paths, opt.task, opt.before, opt.run, opt.trigger].filter((x) => typeof x === 'string');
     if (findSecrets(fields.join('\n'), { envValues: store.envValues }).length) {
       throw new Refusal(3, 'nsit remember: the text holds what looks like a secret (a key, token or .env value). Run it again without the value; name the variable instead.');
     }
     const me = whoami(project.root);
     const decided = String(resolveWho(opt.who, project.root)).split(/, | and /);
     const meta = { kind, decided_by: decided, said_at: said, recorded_by: me, why: /^none$/i.test(opt.why) ? null : opt.why };
-    if (kind === 'hold') { meta.until = opt.until; meta.paths = String(opt.paths).split(',').map((s) => s.trim()).filter(Boolean); }
-    if (kind === 'task') meta.task = opt.task;
-    if (kind === 'moment') meta.before = opt.before;
+    let ends = '';
+    if (kind === 'hold') {
+      meta.until = opt.until;
+      meta.paths = String(opt.paths).split(',').map((x) => x.trim().replace(/^\.\//, '')).filter(Boolean);
+      Object.assign(meta, parseUntil(opt.until, { root: project.root }));
+      ends = meta.branch ? ` It ends by itself once ${meta.branch} is merged${meta.last_day ? ` or after ${meta.last_day}` : ''}.`
+        : meta.last_day ? ` It ends by itself after ${meta.last_day}.`
+        : ` I can't tell when "${opt.until}" is over, so it stays until: nsit end <id> --why '…'.`;
+      if (conditionMet(meta, { root: project.root })) throw new Refusal(2, `nsit remember: "${opt.until}" is already the case, so the hold would end at once. Check the condition (a branch name as git knows it, a day still to come).`);
+    }
+    if (kind === 'task') { meta.task = opt.task; if (typeof opt.trigger === 'string') meta.trigger = opt.trigger; }
+    if (kind === 'moment') { meta.before = opt.before; meta.run = opt.run; }
     const { meta: saved } = store.write(meta, String(opt.text));
-    out(`Recorded ${kind} ${saved.id} (${attribution(saved, { me })}). It is kept by the plugin and comes up by itself; don't also write it to CLAUDE.md, a rule file or auto memory.`);
+    if (kind === 'hold') { try { store.setHot(true); } catch { /* optional */ } }
+    out(`Recorded ${kind} ${saved.id} (${attribution(saved, { me })}).${ends.replace('<id>', saved.id)} It is kept by the plugin and comes up by itself; don't also write it to CLAUDE.md, a rule file or auto memory.`);
     markTurn(store, { recorded: true });
     return 0;
   },

@@ -190,6 +190,14 @@ export class Store {
     });
   }
 
+  // A marker that this project has active holds, so hooks/run.sh knows a Read needs Node.
+  setHot(on) {
+    if (this.readOnly) return;
+    const f = path.join(this.data, 'hot', this.project.key);
+    if (on && !fs.existsSync(f)) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ''); }
+    else if (!on && fs.existsSync(f)) fs.rmSync(f, { force: true });
+  }
+
   // --- per-session scratch ---------------------------------------------------------------------
   sessionFile(sessionId) {
     const safe = String(sessionId || 'none').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80) || 'none';

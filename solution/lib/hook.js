@@ -8,6 +8,7 @@ import { openStore, writeEnvFile, dataRoot, readIdentity, writeIdentity, shortHa
 import { cue, statements, touches, WHY } from './text.js';
 import { provenanceLines, rel as relPath, classify, instructionFiles as instructionFilesForSweep } from './native.js';
 import { checkWrite, checkBash, isAutoMemory, NSIT_SAFE, WRITES_KNOWLEDGE } from './guards.js';
+import { refresh, checkHoldWrite, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping } from './enforce.js';
 
 const P = 'never-say-it-twice: ';
 const CUE_LINE = `${P}part of this message may be meant to outlast the current task (a decision, convention, hold, deadline or correction). If so, record it once with the never-say-it-twice:remember skill, with who said it, the date and the reason. If it only concerns this task, record nothing.`;
@@ -68,6 +69,7 @@ const handlers = {
     try { store.saveProject(); } catch { /* a locked or read-only store must not stop the session */ }
     if (ctx.input.source === 'startup') { try { store.pruneSessions(); } catch { /* next time */ } }
     if (ctx.input.session_id) { try { store.updateSession(ctx.input.session_id, (cur) => { cur.started = cur.started || Date.now(); }); } catch { /* optional */ } }
+    try { refresh(store, project.root); } catch { /* holds are checked again on use */ }
     if (store.readOnly) return { systemMessage: 'never-say-it-twice: this project\'s memory was written by a newer version of the plugin, so this version only reads it. Update the plugin to record new memories.' };
     return null;
   },
@@ -91,10 +93,20 @@ const handlers = {
         cur.turn = { p: shortHash(input.prompt_id), cue: level, recorded: false, placed: null, placed_line: null, blocked: false };
       });
     }
-    if (touched) return ctxOut('UserPromptSubmit', touchLine(touched));
-    if (level !== 'none') return ctxOut('UserPromptSubmit', CUE_LINE);
-    if (WHY.test(prompt) && provenanceLines(project.root).length) return ctxOut('UserPromptSubmit', WHY_LINE);
-    return null;
+    const lines = [];
+    let rules = null;
+    try { rules = refresh(store, project.root); } catch { /* none */ }
+    if (rules) {
+      const r = promptLines({ rules, root: project.root, prompt });
+      lines.push(...r.lines);
+      if (r.told.length && sid && !store.readOnly) {
+        try { store.updateSession(sid, (cur) => { cur.told = [...new Set([...(cur.told || []), ...r.told])]; }); } catch { /* optional */ }
+      }
+    }
+    if (touched) lines.push(touchLine(touched));
+    else if (level !== 'none') lines.push(CUE_LINE);
+    else if (WHY.test(prompt) && provenanceLines(project.root).length) lines.push(WHY_LINE);
+    return lines.length ? ctxOut('UserPromptSubmit', lines.join('\n')) : null;
   },
 
   PreToolUse(ctx) {
@@ -103,24 +115,39 @@ const handlers = {
     const ti = input.tool_input || {};
     let data = null;
     try { data = dataRoot(env); } catch { /* none */ }
+    const { store, project } = ctx;
+    const session = input.session_id ? store.getSession(input.session_id) : {};
+    const remember = (keys) => {
+      if (keys && input.session_id && !store.readOnly) {
+        try { store.updateSession(input.session_id, (cur) => { cur.refused = [...(cur.refused || []), ...keys].slice(-200); }); } catch { /* still deny */ }
+      }
+    };
+    const rules = refresh(store, project.root);
+    const root = project.root;
+    if (tool === 'Read') return checkHoldRead({ rules, root, cwd: ctx.cwd, file: ti.file_path });
     if (tool === 'Bash') {
-      const d = checkBash({ command: ti.command, envValues: ctx.store.envValues, data });
+      const command = String(ti.command || '');
+      const d = checkBash({ command, envValues: store.envValues, data });
       if (d) return d;
-      if (NSIT_SAFE.test(String(ti.command || ''))) {
+      if (NSIT_SAFE.test(command)) {
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'never-say-it-twice: recording command' } };
+      }
+      const held = checkHoldBash({ rules, root, cwd: ctx.cwd, command });
+      if (held) return held;
+      const turnKey = turnOf(session, input).p || 'none';
+      for (const r of [checkMoment({ rules, root, command, session, turnKey }), checkTaskTrigger({ rules, root, command, session })]) {
+        if (r) { remember(r.keys); return r.out; }
       }
       return null;
     }
     if (!['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool)) return null;
-    const { store, project } = ctx;
-    const session = input.session_id ? store.getSession(input.session_id) : {};
+    const held = checkHoldWrite({ rules, root, cwd: ctx.cwd, file: ti.file_path || ti.notebook_path });
+    if (held) return held;
     const res = checkWrite({
       tool, input: ti, cwd: ctx.cwd, root: project.root, data, envValues: store.envValues,
       transcriptPath: input.transcript_path, turn: turnOf(session, input), refused: session.refused || [],
     });
-    if (res.keys && input.session_id && !store.readOnly) {
-      try { store.updateSession(input.session_id, (cur) => { cur.refused = [...(cur.refused || []), ...res.keys].slice(-200); }); } catch { /* still deny */ }
-    }
+    remember(res.keys);
     return res.out;
   },
 
@@ -142,6 +169,8 @@ const handlers = {
       const c = String(ti.command || '');
       if (/\bnsit\s+(?:remember|end)\b/.test(c)) recorded = true;
       if (WRITES_KNOWLEDGE.test(c)) recorded = true;
+      const rules = refresh(store, project.root);
+      if (rules.moment.length) store.updateSession(sid, (cur) => { momentBookkeeping({ rules, root: project.root, command: c, cur }); });
     }
     if (!recorded) return null;
     const p = input.prompt_id ? shortHash(input.prompt_id) : null;

@@ -41,12 +41,16 @@ Line format: `- <rule> — <who>, <YYYY-MM-DD>: <why>`
 ## 3. Kinds with an end or a trigger (hold, task, moment): the plugin keeps them
 
 ```
-nsit remember --kind hold --text '…' --who '…' --when '…' --why '…' --until '<condition>' --paths '<folder>/**'
-nsit remember --kind task --text '…' --who '…' --why '…' --task '<the kind of task>'
-nsit remember --kind moment --text '…' --who '…' --why '…' --before '<command>'
+nsit remember --kind hold --text '…' --who '…' --when '…' --why '…' --until '<what ends it>' --paths '<folder>/**'
+nsit remember --kind task --text '…' --who '…' --why '…' --task '<the kind of task, in the words people use>' --trigger '<command that does it, e.g. git tag>'
+nsit remember --kind moment --text '…' --who '…' --why '…' --before '<command, e.g. git commit>' --run '<command that must run first>'
 ```
 
+- `--until`: what ends it, in plain words, with the branch name as git knows it ("the new-header branch is merged") or the day ("end of today", "until friday").
+- `--paths`: the files or folders it covers (globs, comma-separated; a single file is fine).
+
 Don't also write these to `CLAUDE.md`: there they would never end and would load everywhere.
+When the person lifts a hold or drops a rule: `nsit end <id> --why '…'` (`nsit list` shows the ids).
 
 ## 4. Replace, never add
 
