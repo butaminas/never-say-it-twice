@@ -8,6 +8,7 @@ import { openStore, writeEnvFile, dataRoot, readIdentity, writeIdentity, shortHa
 import { cue, statements, touches, WHY } from './text.js';
 import { provenanceLines, rel as relPath, classify, instructionFiles as instructionFilesForSweep } from './native.js';
 import { checkWrite, checkBash, isAutoMemory, NSIT_SAFE, WRITES_KNOWLEDGE } from './guards.js';
+import { staleLines, removalLine, noteFailure, noteEdit, noteSuccess, LESSON_LINE } from './learn.js';
 import { refresh, checkHoldWrite, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping } from './enforce.js';
 
 const P = 'never-say-it-twice: ';
@@ -70,8 +71,11 @@ const handlers = {
     if (ctx.input.source === 'startup') { try { store.pruneSessions(); } catch { /* next time */ } }
     if (ctx.input.session_id) { try { store.updateSession(ctx.input.session_id, (cur) => { cur.started = cur.started || Date.now(); }); } catch { /* optional */ } }
     try { refresh(store, project.root); } catch { /* holds are checked again on use */ }
-    if (store.readOnly) return { systemMessage: 'never-say-it-twice: this project\'s memory was written by a newer version of the plugin, so this version only reads it. Update the plugin to record new memories.' };
-    return null;
+    const out = {};
+    if (store.readOnly) out.systemMessage = 'never-say-it-twice: this project\'s memory was written by a newer version of the plugin, so this version only reads it. Update the plugin to record new memories.';
+    const stale = staleLines(project.root);
+    if (stale) out.hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext: stale };
+    return Object.keys(out).length ? out : null;
   },
 
   UserPromptSubmit(ctx) {
@@ -157,29 +161,45 @@ const handlers = {
     if (!sid || store.readOnly) return null;
     const tool = input.tool_name;
     const ti = input.tool_input || {};
-    let recorded = false, sweep = null;
+    const p = input.prompt_id ? shortHash(input.prompt_id) : null;
+    let recorded = false, sweep = null, edited = false, context = null;
+    const c = String(ti.command || '');
     if (['Edit', 'Write', 'MultiEdit'].includes(tool) && ti.file_path) {
       const abs = path.resolve(ctx.cwd || project.root, ti.file_path);
       if (isAutoMemory(abs, input.transcript_path)) { recorded = true; sweep = abs; }
       else {
         const r = relPath(project.root, abs);
-        if (r && ['always', 'scoped', 'knowledge'].includes(classify(r, null)) ) { recorded = true; sweep = abs; }
+        if (r && ['always', 'scoped', 'knowledge'].includes(classify(r, null))) { recorded = true; sweep = abs; }
+        else edited = true;
       }
     } else if (tool === 'Bash') {
-      const c = String(ti.command || '');
       if (/\bnsit\s+(?:remember|end)\b/.test(c)) recorded = true;
       if (WRITES_KNOWLEDGE.test(c)) recorded = true;
-      const rules = refresh(store, project.root);
-      if (rules.moment.length) store.updateSession(sid, (cur) => { momentBookkeeping({ rules, root: project.root, command: c, cur }); });
+      const resp = input.tool_response || {};
+      context = removalLine(project.root, c, [resp.stdout, resp.stderr].filter((x) => typeof x === 'string').join('\n'));
     }
-    if (!recorded) return null;
-    const p = input.prompt_id ? shortHash(input.prompt_id) : null;
+    const rules = tool === 'Bash' ? refresh(store, project.root) : null;
     store.updateSession(sid, (cur) => {
-      if (p && cur.turn && cur.turn.p === p) cur.turn.recorded = true;
+      const turn = p && cur.turn && cur.turn.p === p ? cur.turn : null;
+      if (turn && recorded) turn.recorded = true;
+      if (turn && edited) noteEdit(turn);
+      if (turn && tool === 'Bash') noteSuccess(turn, c);
+      if (rules && rules.moment.length) momentBookkeeping({ rules, root: project.root, command: c, cur });
       if (sweep) cur.written = [...new Set([...(cur.written || []), shortHash(sweep, 16)])].slice(-100);
     });
     if (sweep) sweepFile(sweep, store.envValues);
-    return null;
+    return context ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } } : null;
+  },
+
+  PostToolUseFailure(ctx) {
+    const { input, store, project } = ctx;
+    const sid = input.session_id;
+    if (!sid || store.readOnly || input.tool_name !== 'Bash') return null;
+    const c = String((input.tool_input || {}).command || '');
+    const p = input.prompt_id ? shortHash(input.prompt_id) : null;
+    if (p) store.updateSession(sid, (cur) => { if (cur.turn && cur.turn.p === p) noteFailure(cur.turn, c, input.error); });
+    const context = removalLine(project.root, c, String(input.error || ''));
+    return context ? { hookSpecificOutput: { hookEventName: 'PostToolUseFailure', additionalContext: context } } : null;
   },
 
   Stop(ctx) {
@@ -193,9 +213,10 @@ const handlers = {
     let block = null;
     store.updateSession(sid, (cur) => {
       const t = cur.turn;
-      if (!t || t.p !== p || t.cue !== 'strong' || t.recorded || t.blocked) return;
-      t.blocked = true;
-      block = t.placed ? stopPlaced(t.placed) : STOP_LINE;
+      if (!t || t.p !== p || t.recorded || t.blocked) return;
+      if (t.cue === 'strong') block = t.placed ? stopPlaced(t.placed) : STOP_LINE;
+      else if (t.lesson) block = LESSON_LINE;
+      if (block) t.blocked = true;
     });
     return block ? { decision: 'block', reason: block } : null;
   },
