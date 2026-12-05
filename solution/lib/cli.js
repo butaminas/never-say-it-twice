@@ -126,6 +126,8 @@ const commands = {
     if (kind === 'block' && typeof opt.run !== 'string' && typeof opt.paths !== 'string') throw new Refusal(2, KEPT.block.msg);
     const bad = typeof opt.paths === 'string' ? splitGlobs(opt.paths).find((g) => !validGlob(g)) : null;
     if (bad) throw new Refusal(2, `nsit remember: --paths '${bad}' is not a glob I can read. Use folder/**, a file, or {a,b} with both braces.`);
+    const all = typeof opt.paths === 'string' ? splitGlobs(opt.paths).find((g) => /^(?:\.\/?|\*+(?:\/\*+)*)$/.test(g.trim())) : null;
+    if (all) throw new Refusal(2, `nsit remember: --paths '${all}' covers every file, so it would stop all work. A ${kind} covers the folders or files it is about; a habit or preference ("keep commits small") is not a ${kind}: if it lasts, it is a convention (nsit place), and if it is only for today, record nothing.`);
     const said = resolveWhen(opt.when ?? 'today');
     if (!said) throw new Refusal(2, `nsit remember: --when '${opt.when}' is not a day I can resolve. Use today, yesterday, 'N days ago', a weekday name, or YYYY-MM-DD.`);
     const fields = [opt.text, opt.who, opt.why, opt.until, opt.paths, opt.task, opt.also, opt.before, opt.run, opt.trigger, opt.written].filter((x) => typeof x === 'string');

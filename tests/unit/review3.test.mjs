@@ -136,3 +136,13 @@ test('R3-Low: what counts as asking about holds', async () => {
   assert.match(ctx(s.prompt('Is anything held back right now')), /in force/);
   for (const p of ['Can you remember to add tests for the parser?', 'What are the eslint rules for imports?']) assert.doesNotMatch(ctx(s.prompt(p)), /in force/, p);
 });
+
+test('a hold or block on every file is refused', () => {
+  const root = project();
+  const s = session(root);
+  s.prompt('Just for today keep commits to one file.');
+  for (const p of ['**', '*', '.', '**/*']) {
+    const r = s.nsit('remember', '--kind', 'hold', '--text', 'One file per commit', '--who', 'me', '--why', 'none', '--until', 'end of today', '--paths', p);
+    assert.equal(r.status, 2, p);
+  }
+});
