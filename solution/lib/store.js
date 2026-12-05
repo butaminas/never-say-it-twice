@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { serialize, parse } from './frontmatter.js';
-import { redact, redactDeep, findSecrets, envSecrets } from './secrets.js';
+import { redact, redactDeep, findSecrets, envSecrets, storeSecrets } from './secrets.js';
 import { localDate } from './render.js';
 
 export const FORMAT = 1;
@@ -46,12 +46,15 @@ export function newId(now = new Date()) {
 }
 
 export class Store {
-  constructor({ data, project, envValues = [] }) {
+  // envValues: what the store itself must never hold (strict). guardValues: what may not go into the
+  // project's instruction files (stock words like `postgres` allowed there).
+  constructor({ data, project, envValues = [], guardValues = envValues }) {
     this.data = data;
     this.project = project;
     this.dir = path.join(data, 'projects', project.key);
     this.memDir = path.join(this.dir, 'memories');
     this.envValues = envValues;
+    this.guardValues = guardValues;
     // A store written by a newer version of the plugin is left alone: every write becomes a no-op.
     this.readOnly = (readJson(path.join(this.dir, 'project.json'), {}).format || 0) > FORMAT;
   }
@@ -161,9 +164,12 @@ export class Store {
       const cur = this.read(id);
       if (!cur) throw new Error(`no memory ${id}`);
       if (cur.meta.format > FORMAT) throw new Error(`memory ${id} was written by a newer version`);
-      const meta = this.cleanMeta({ ...cur.meta, ...patch, id: cur.meta.id });
-      this.safeWrite(this.memoryFile(id), serialize(meta, cur.body));
-      return { meta, body: cur.body };
+      // The new fields must be clean (refused otherwise); what was stored before is redacted if a .env
+      // value has since appeared in it, so a rule can always be ended.
+      const meta = { ...this.clean(cur.meta), ...this.cleanMeta(patch), id: cur.meta.id };
+      const body = this.cleanText(cur.body);
+      this.safeWrite(this.memoryFile(id), serialize(meta, body));
+      return { meta, body };
     });
   }
 
@@ -276,7 +282,7 @@ export function sweepLines(file, envValues, keep = null) {
 }
 
 export function openStore(project, { env = process.env } = {}) {
-  return new Store({ data: dataRoot(env), project, envValues: envSecrets(project.root) });
+  return new Store({ data: dataRoot(env), project, envValues: storeSecrets(project.root), guardValues: envSecrets(project.root) });
 }
 
 // Lines for Claude Code's CLAUDE_ENV_FILE, so the nsit command finds this store from the Bash tool.

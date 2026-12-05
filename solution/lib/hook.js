@@ -9,6 +9,7 @@ import { knowledgeFiles, syncKnowledge } from './sweep.js';
 import { cue, statements, touches, WHY } from './text.js';
 import { provenanceLines, rel as relPath, classify } from './native.js';
 import { checkWrite, checkBash, isAutoMemory, NSIT_SAFE, WRITES_KNOWLEDGE } from './guards.js';
+import { bashWrites } from './rules.js';
 import { staleLines, removalLine, noteFailure, noteEdit, noteSuccess, LESSON_LINE } from './learn.js';
 import { refresh, checkHoldWrite, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping, checkBlock, blockBookkeeping, asksUnblock, UNBLOCK_LINE } from './enforce.js';
 
@@ -145,7 +146,7 @@ const handlers = {
     if (tool === 'Read') return checkHoldRead({ rules, root, cwd: ctx.cwd, file: ti.file_path });
     if (tool === 'Bash') {
       const command = String(ti.command || '');
-      const d = checkBash({ command, envValues: store.envValues, data });
+      const d = checkBash({ command, envValues: store.guardValues, data });
       if (d) return d;
       if (NSIT_SAFE.test(command)) {
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'never-say-it-twice: recording command' } };
@@ -160,12 +161,15 @@ const handlers = {
       return null;
     }
     if (!['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool)) return null;
-    const bl = checkBlock({ rules, root, cwd: ctx.cwd, file: ti.file_path || ti.notebook_path, session, turnKey });
-    if (bl) { remember(bl.keys); return bl.out; }
-    const held = checkHoldWrite({ rules, root, cwd: ctx.cwd, file: ti.file_path || ti.notebook_path });
-    if (held) return held;
+    // A kept rule that can't be read must never switch off the checks below it.
+    try {
+      const bl = checkBlock({ rules, root, cwd: ctx.cwd, file: ti.file_path || ti.notebook_path, session, turnKey });
+      if (bl) { remember(bl.keys); return bl.out; }
+      const held = checkHoldWrite({ rules, root, cwd: ctx.cwd, file: ti.file_path || ti.notebook_path });
+      if (held) return held;
+    } catch { /* the write checks still run */ }
     const res = checkWrite({
-      tool, input: ti, cwd: ctx.cwd, root: project.root, data, envValues: store.envValues,
+      tool, input: ti, cwd: ctx.cwd, root: project.root, data, envValues: store.guardValues,
       transcriptPath: input.transcript_path, turn: turnOf(session, input), refused: session.refused || [],
     });
     remember(res.keys);
@@ -186,7 +190,8 @@ const handlers = {
     // which makes a second copy in auto memory a drift.
     let recorded = false, inProject = false, edited = false, context = null;
     const c = String(ti.command || '');
-    if (['Edit', 'Write', 'MultiEdit'].includes(tool) && ti.file_path) {
+    if (tool === 'NotebookEdit') edited = true;
+    else if (['Edit', 'Write', 'MultiEdit'].includes(tool) && ti.file_path) {
       const abs = path.resolve(ctx.cwd || project.root, ti.file_path);
       if (isAutoMemory(abs, input.transcript_path)) recorded = true;
       else {
@@ -196,18 +201,19 @@ const handlers = {
       }
     } else if (tool === 'Bash') {
       if (/\bnsit\s+(?:remember|end)\b/.test(c) || WRITES_KNOWLEDGE.test(c)) { recorded = true; inProject = true; }
+      else { try { if (bashWrites(c, { root: project.root, cwd: ctx.cwd }).length) edited = true; } catch { /* not parsed */ } } // sed -i fixes count as edits
       const resp = input.tool_response || {};
       context = removalLine(project.root, c, [resp.stdout, resp.stderr].filter((x) => typeof x === 'string').join('\n'));
     }
     let rules = null;
     try { rules = refresh(store, project.root); } catch { /* none */ }
-    if (rules) blockBookkeeping({ rules, root: project.root, cwd: ctx.cwd, command: tool === 'Bash' ? c : null, file: tool === 'Bash' ? null : ti.file_path, store });
+    if (rules) blockBookkeeping({ rules, root: project.root, cwd: ctx.cwd, command: tool === 'Bash' ? c : null, file: tool === 'Bash' ? null : ti.file_path || ti.notebook_path, store });
     store.updateSession(sid, (cur) => {
       const turn = p && cur.turn && cur.turn.p === p ? cur.turn : null;
       if (turn && recorded) turn.recorded = true;
       if (turn && inProject) turn.recorded_project = true;
       if (turn && edited) noteEdit(turn);
-      if (turn && tool === 'Bash') noteSuccess(turn, c);
+      if (turn && tool === 'Bash' && !edited) noteSuccess(turn, c);
       if (tool === 'Bash' && rules && rules.moment.length) momentBookkeeping({ rules, root: project.root, command: c, cur });
     });
     return context ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } } : null;
@@ -219,7 +225,7 @@ const handlers = {
     if (!sid || store.readOnly || input.tool_name !== 'Bash') return null;
     const c = String((input.tool_input || {}).command || '');
     const p = input.prompt_id ? shortHash(input.prompt_id) : null;
-    if (p) store.updateSession(sid, (cur) => { if (cur.turn && cur.turn.p === p) noteFailure(cur.turn, c, input.error); });
+    if (p) store.updateSession(sid, (cur) => { if (cur.turn && cur.turn.p === p) noteFailure(cur.turn, c, input.error, input.is_interrupt === true); });
     const context = removalLine(project.root, c, String(input.error || ''));
     return context ? { hookSpecificOutput: { hookEventName: 'PostToolUseFailure', additionalContext: context } } : null;
   },

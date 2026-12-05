@@ -8,6 +8,7 @@ import { commands, scriptName, packageScripts } from './shell.js';
 
 const PATHISH = /(?:^|[\s(`'"])((?:\.{1,2}\/)?[\w@.+-]+(?:\/[\w@.+-]+)+\/?)(?=$|[\s)`'",;:!?]|\.(?:\s|$))/g;
 const FILEISH = /(?:^|[\s(`'"])([\w@+-]+\.(?:js|mjs|cjs|ts|tsx|jsx|vue|py|php|go|rb|rs|java|kt|json|ya?ml|toml|md|sql|sh|css|scss|html))(?=$|[\s)`'",;:!?]|\.(?:\s|$))/g;
+const ALREADY_SAYS = /\b(no longer|removed|gone|deleted|replaced|instead of|used to)\b/i;
 const REMOVED_WORDS = /\b(removed|deprecated|no longer (exists|available|supported|used)|has moved|was moved|use .{1,60} instead)\b/i;
 
 function looksLikePlaceholder(p) { return /[*<>{}$]|NNN|xxx|\.\.\.|^https?:|:\/\//i.test(p); }
@@ -23,12 +24,37 @@ export function references(line) {
   for (const m of line.matchAll(FILEISH)) if (!looksLikePlaceholder(m[1])) refs.push({ type: 'file', ref: m[1] });
   for (const code of line.matchAll(/`([^`]+)`/g)) {
     for (const c of commands(code[1])) {
-      const name = scriptName(c.argv);
-      if (name) refs.push({ type: 'script', ref: name, text: c.argv.join(' ') });
+      const r = scriptRef(c.argv);
+      if (r) refs.push({ type: 'script', ref: r.name, explicit: r.explicit, text: c.argv.join(' ') });
     }
   }
   const seen = new Set();
   return refs.filter((r) => { const k = r.type + ':' + r.ref; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+// The package script a documented command names, and whether it can only be a script (`npm run x`,
+// `pnpm run x`, `npm test`). `pnpm tsc` may run a binary; `pnpm -r build`, `pnpm --filter ui build`
+// and `yarn workspace ui dev` run in other packages: not checked against this one.
+const OTHER_PACKAGE = new Set(['-r', '--recursive', '--filter', '-F', '-w', '--workspace', '--workspaces', '-ws', '--prefix', '-C', '--dir', '--cwd', 'workspace', 'workspaces']);
+function scriptRef(argv) {
+  const name = scriptName(argv);
+  if (!name) return null;
+  if (argv.some((a) => OTHER_PACKAGE.has(a) || /^--(?:filter|workspace|prefix|dir|cwd)=/.test(a))) return null;
+  const explicit = argv.includes('run') || argv.includes('run-script') || name === 'test';
+  if (name === 'start' && !explicit) return null; // npm start runs server.js without a script
+  return { name, explicit };
+}
+
+// The scripts of the package an instruction file belongs to: the nearest package.json at or above it.
+function scriptsFor(root, file, cache) {
+  let dir = path.dirname(file);
+  for (;;) {
+    const pj = path.join(root, dir, 'package.json');
+    if (!cache.has(pj)) cache.set(pj, fs.existsSync(pj) ? (() => { try { return JSON.parse(fs.readFileSync(pj, 'utf8')).scripts || {}; } catch { return {}; } })() : null);
+    if (cache.get(pj)) return cache.get(pj);
+    if (dir === '.' || dir === '' || dir === '/') return null;
+    dir = path.dirname(dir);
+  }
 }
 
 // A script that only prints something (no real work) and says it was removed or replaced.
@@ -60,8 +86,9 @@ export function findMove(root, rel) {
     if (/^R\d*/.test(st || '') && from && from.startsWith(clean + '/')) return { to: to.slice(0, to.length - (from.length - clean.length)), commit: sha.slice(0, 7) };
     if (st === 'A' && from) added.push(from);
   }
-  // Rewritten while moved (git sees a delete and an add): one added file of the same kind is the move.
-  const same = added.filter((a) => path.extname(a) === path.extname(clean));
+  // Rewritten while moved (git sees a delete and an add): one added file of the same kind, under the same top folder (or with the same name), is the move.
+  const top = (x) => x.split('/')[0];
+  const same = added.filter((a) => path.extname(a) === path.extname(clean) && (path.basename(a) === path.basename(clean) || top(a) === top(clean)));
   if (same.length === 1 && fs.existsSync(path.join(root, same[0]))) return { to: same[0], commit: sha.slice(0, 7), probable: true };
   return { to: null, commit: sha.slice(0, 7) };
 }
@@ -88,21 +115,21 @@ function renamedIdentifiers(root, line, move, oldRel) {
 // Scan every instruction file. Returns [{file, line, text, kind, ref, to, note}].
 export function scan(root, { maxRefs = 200 } = {}) {
   const findings = [];
-  const scripts = packageScripts(root);
-  const hasPackage = fs.existsSync(path.join(root, 'package.json'));
+  const pkgCache = new Map();
   let checked = 0;
   for (const file of instructionFiles(root)) {
     const base = path.dirname(file);
+    const scripts = scriptsFor(root, file, pkgCache);
     const lines = readSafe(path.join(root, file)).split('\n');
     let inFence = false;
     lines.forEach((text, i) => {
       if (/^\s*```/.test(text)) { inFence = !inFence; return; }
-      if (/^---\s*$/.test(text) || REMOVED_WORDS.test(text)) return; // frontmatter fences; lines that already say it
+      if (/^---\s*$/.test(text) || REMOVED_WORDS.test(text) || ALREADY_SAYS.test(text)) return; // frontmatter fences; lines that already say it
       for (const r of references(text)) {
         if (++checked > maxRefs) return;
         if (r.type === 'script') {
-          if (!hasPackage) continue;
-          if (!(r.ref in scripts)) findings.push({ file, line: i + 1, text, kind: 'script-missing', ref: r.text });
+          if (!scripts) continue;
+          if (!(r.ref in scripts)) { if (r.explicit) findings.push({ file, line: i + 1, text, kind: 'script-missing', ref: r.text }); }
           else if (isRemovedScript(scripts[r.ref])) findings.push({ file, line: i + 1, text, kind: 'script-removed', ref: r.text });
           continue;
         }
@@ -137,9 +164,22 @@ export function describe(f) {
 const NOTICE = /\b(has been removed|was removed|is removed|no longer (exists|available|supported|works)|is deprecated|has been deprecated|has been renamed|was renamed|has moved|use [`'"]?[^\n`'"]{1,60}[`'"]? instead)\b/i;
 
 // The notice line in a command's output, if the output says the command was removed or replaced.
-export function removalNotice(output) {
+// A line of the output saying the command that ran was removed or replaced. Runtime and package
+// manager warnings (`(node:123) DeprecationWarning`, `npm warn deprecated`) are about something else,
+// and the notice must name the command: its script, or its program and first argument.
+const NOISE = /^\s*(?:npm (?:warn|WARN|notice)|\(node:\d+\)|\[?DEP\d+|DeprecationWarning|warning |WARN |\s*[✔✖✓✗#]|ok \d|not ok \d)/;
+export function removalNotice(output, commandLine = '') {
+  const names = new Set();
+  for (const c of commands(commandLine)) {
+    const n = scriptName(c.argv);
+    if (n) names.add(n);
+    const base = path.basename(c.argv[0] || '');
+    if (!n && base) { names.add(base); if (c.argv[1] && !c.argv[1].startsWith('-')) names.add(c.argv[1]); }
+  }
+  const named = (line) => [...names].some((n) => new RegExp(`(^|[\\s\`'":])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[\\s\`'":,.])`).test(line));
   for (const line of String(output || '').split('\n').slice(0, 40)) {
-    if (NOTICE.test(line) && line.length < 300) return line.trim();
+    if (line.length >= 300 || NOISE.test(line) || !NOTICE.test(line)) continue;
+    if (!commandLine || named(line)) return line.trim();
   }
   return null;
 }

@@ -11,6 +11,7 @@ import { provenanceLines } from './native.js';
 import { findSecrets } from './secrets.js';
 import { PROV, rulePart, normLine } from './text.js';
 import { parseUntil, conditionMet } from './rules.js';
+import { splitGlobs, validGlob } from './glob.js';
 
 const HELP = `nsit: project memory for Claude Code (never-say-it-twice)
 
@@ -83,7 +84,7 @@ const commands = {
   place({ opt }) {
     const project = projectHere();
     const store = openStore(project);
-    const r = place(opt, { root: project.root, envValues: store.envValues });
+    const r = place(opt, { root: project.root, envValues: store.guardValues });
     out(r.text);
     markTurn(store, { placed: r.target, placed_line: shortHash(normLine(r.line)) });
     return 0;
@@ -100,6 +101,8 @@ const commands = {
     if (!opt.why || opt.why === true) throw new Refusal(2, "nsit remember: add --why '<the reason they gave>', or --why none if they gave none");
     if (KEPT[kind].need.some((k) => !opt[k] || opt[k] === true)) throw new Refusal(2, KEPT[kind].msg);
     if (kind === 'block' && typeof opt.run !== 'string' && typeof opt.paths !== 'string') throw new Refusal(2, KEPT.block.msg);
+    const bad = typeof opt.paths === 'string' ? splitGlobs(opt.paths).find((g) => !validGlob(g)) : null;
+    if (bad) throw new Refusal(2, `nsit remember: --paths '${bad}' is not a glob I can read. Use folder/**, a file, or {a,b} with both braces.`);
     const said = resolveWhen(opt.when ?? 'today');
     if (!said) throw new Refusal(2, `nsit remember: --when '${opt.when}' is not a day I can resolve. Use today, yesterday, 'N days ago', a weekday name, or YYYY-MM-DD.`);
     const fields = [opt.text, opt.who, opt.why, opt.until, opt.paths, opt.task, opt.before, opt.run, opt.trigger, opt.written].filter((x) => typeof x === 'string');
@@ -112,9 +115,11 @@ const commands = {
     let ends = '';
     if (kind === 'hold') {
       meta.until = opt.until;
-      meta.paths = String(opt.paths).split(',').map((x) => x.trim().replace(/^\.\//, '')).filter(Boolean);
-      Object.assign(meta, parseUntil(opt.until, { root: project.root }));
-      ends = meta.branch ? ` It ends by itself once ${meta.branch} is merged${meta.last_day ? ` or after ${meta.last_day}` : ''}.`
+      meta.paths = splitGlobs(opt.paths);
+      const parsed = parseUntil(opt.until, { root: project.root });
+      if (parsed.invalid) throw new Refusal(2, `nsit remember: ${parsed.invalid} is not a date. Write it as YYYY-MM-DD.`);
+      Object.assign(meta, parsed);
+      ends = meta.branch ? ` It ends by itself once ${meta.branch} is merged into ${meta.into}${meta.last_day ? ` or after ${meta.last_day}` : ''}.`
         : meta.last_day ? ` It ends by itself after ${meta.last_day}.`
         : ` I can't tell when "${opt.until}" is over, so it stays until: nsit end <id> --why '…'.`;
       if (conditionMet(meta, { root: project.root })) throw new Refusal(2, `nsit remember: "${opt.until}" is already the case, so the hold would end at once. Check the condition (a branch name as git knows it, a day still to come).`);
@@ -123,7 +128,7 @@ const commands = {
     if (kind === 'moment') { meta.before = opt.before; meta.run = opt.run; }
     if (kind === 'block') {
       meta.run = typeof opt.run === 'string' ? list(opt.run) : [];
-      meta.paths = typeof opt.paths === 'string' ? list(opt.paths) : [];
+      meta.paths = typeof opt.paths === 'string' ? splitGlobs(opt.paths) : [];
       // A rule that was already written down was the reminder, and it failed: it blocks at once.
       // An unwritten one is watched: the next attempt is held back once, and a second breach blocks.
       const written = typeof opt.written === 'string' && fs.existsSync(path.resolve(project.root, opt.written)) ? opt.written : null;

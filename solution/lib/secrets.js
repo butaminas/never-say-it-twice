@@ -18,7 +18,7 @@ import path from 'node:path';
 
 export const REMOVED = '[removed]';
 const WINDOW = 12;
-const SECRET_WORD = /(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|AUTH|CREDENTIALS?|PRIVATE|DSN|COOKIE|SALT|SIGNATURE|CERT)$/i;
+const SECRET_WORD = /(?:KEY|TOKEN|TOK|SECRET|PASSWORD|PASSWD|PASSPHRASE|PASS|PWD|PW|PIN|OTP|AUTH|CREDENTIALS?|PRIVATE|DSN|COOKIE|SALT|SIGNATURE|CERT)\d*$/i;
 const NOT_SECRET_SUFFIX = /_(?:NAME|PATH|URL|URI|FILE|DIR|TTL|LENGTH|LEN|HEADER|DRIVER|GUARD|HOST|PORT|TYPE|MODE|ENABLED|TIMEOUT|EXPIRY|EXPIRES|ID_FIELD|ALGO|ALGORITHM)$/i;
 
 // Does an .env name say its value is secret? A segment must end with the word: API_KEY, DB_PASS,
@@ -176,6 +176,38 @@ export function envSecrets(root) {
   const list = [...values].map(([value, strong]) => ({ value, strong, firm: strong && firmValue(value) }));
   envCache.set(root, { stamp, values: list });
   return list;
+}
+
+// What the plugin's own store must never hold: stricter than envSecrets, because the store is kept
+// between sessions and a rule there can always be worded without the value. Every value under a
+// secret name, however short or ordinary (DB_PASSWORD=postgres, ADMIN_PIN=4821), and any value that
+// mixes letters and digits (TOK=a1b2c3d4), on top of envSecrets. Paths, URLs, hosts, versions and
+// plain words under ordinary names (NODE_ENV=production) stay usable.
+const storeCache = new Map();
+export function storeSecrets(root) {
+  if (!root) return [];
+  const base = envSecrets(root);
+  const files = envFiles(root);
+  const stamp = files.map((f) => { try { return f + ':' + fs.statSync(path.join(root, f)).mtimeMs; } catch { return f; } }).join('|');
+  const cached = storeCache.get(root);
+  if (cached && cached.stamp === stamp) return cached.values;
+  const seen = new Set(base.map((e) => e.value));
+  const extra = [];
+  for (const f of files) {
+    let text;
+    try { text = fs.readFileSync(path.join(root, f), 'utf8'); } catch { continue; }
+    for (const { key, value } of parseEnv(text)) {
+      if (value.length < 3 || seen.has(value) || /^(?:true|false|null|none|yes|no|on|off)$/i.test(value)) continue;
+      const named = secretEnvName(key);
+      const mixed = value.length >= 6 && /\d/.test(value) && /[A-Za-z]/.test(value) && !/[/:.\s@]/.test(value);
+      if (!named && !mixed) continue;
+      seen.add(value);
+      extra.push({ value, strong: false, firm: false });
+    }
+  }
+  const values = [...base, ...extra];
+  storeCache.set(root, { stamp, values });
+  return values;
 }
 
 // --- finding and redacting -----------------------------------------------------------------------

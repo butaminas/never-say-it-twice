@@ -5,8 +5,8 @@
 //     set), with no code edited in between: worth a lesson, so the next session doesn't fail again.
 // Only hashes and codes are kept between hooks; never a command's output.
 import path from 'node:path';
-import { scan, describe, removalNotice, linesRecommending } from './stale.js';
-import { commands, scriptName } from './shell.js';
+import { scan, describe, removalNotice, linesRecommending, isRemovedScript } from './stale.js';
+import { commands, scriptName, packageScripts } from './shell.js';
 import { shortHash } from './store.js';
 
 const P = 'never-say-it-twice: ';
@@ -21,7 +21,11 @@ export function staleLines(root, max = 5) {
 }
 
 export function removalLine(root, command, output) {
-  const notice = removalNotice(output);
+  let scripts = {};
+  try { scripts = packageScripts(root); } catch { /* none */ }
+  // The command's own notice, or a script that now only prints that it was removed.
+  const removedScript = commands(command).some((c) => { const n = scriptName(c.argv); return n && isRemovedScript(scripts[n]); });
+  const notice = removedScript || removalNotice(output, command);
   if (!notice) return null;
   const hits = linesRecommending(root, command);
   if (!hits.length) return null;
@@ -30,16 +34,29 @@ export function removalLine(root, command, output) {
 }
 
 const READERS = new Set(['ls', 'cat', 'grep', 'rg', 'find', 'head', 'tail', 'which', 'type', 'command', 'test', '[', 'diff', 'git', 'echo', 'printf', 'stat', 'file', 'wc', 'curl', 'nsit']);
+// Shell steps that set up nothing a later run depends on in a way worth a lesson.
+const SETUP = new Set(['cd', 'pushd', 'popd', 'export', 'source', '.', 'sleep', 'mkdir', 'true', 'set', 'clear']);
+// Programs whose first argument isn't the command: key on one more word.
+const TWO = new Set(['npx', 'pnpx', 'bunx', 'go', 'cargo', 'docker', 'docker-compose', 'kubectl', 'dotnet', 'mix', 'bundle', 'poetry', 'uv']);
+
+function keyOf(argv) {
+  const base = path.basename(argv[0] || '');
+  const s = scriptName(argv);
+  if (s) return `script:${s === 't' ? 'test' : s}`;
+  const args = argv.slice(1).filter((x) => !x.startsWith('-') || x === '-m');
+  const n = TWO.has(base) || (/^python\d*(\.\d+)?$/.test(base) && args[0] === '-m') ? 2 : 1;
+  return [base, ...args.slice(0, n)].join(' ');
+}
 
 // The commands of a line, as keys that survive small rewordings: a package script by name, else the
-// program and its first argument ("node --test", "go test", "php artisan").
+// program and its first argument ("node --test", "go test", "php artisan", "python -m pytest").
+// Readers and setup steps (cd, export) are left out.
 export function commandKeys(line) {
   const keys = new Set();
   for (const c of commands(line)) {
     const base = path.basename(c.argv[0] || '');
-    if (!base || READERS.has(base)) continue;
-    const s = scriptName(c.argv);
-    keys.add(s ? `script:${s === 't' ? 'test' : s}` : [base, ...c.argv.slice(1, 2)].join(' '));
+    if (!base || READERS.has(base) || SETUP.has(base)) continue;
+    keys.add(keyOf(c.argv));
   }
   return [...keys].map((k) => shortHash(k, 10));
 }
@@ -49,24 +66,46 @@ export function exitCode(error) {
   return m ? Number(m[1]) : null;
 }
 
+// In the line, before the command that failed earlier: a real step (not cd, not a reader), or a
+// variable set on that command. That is "run differently".
+function addedStep(line, keys) {
+  for (const c of commands(line)) {
+    const base = path.basename(c.argv[0] || '');
+    if (!base || READERS.has(base) || SETUP.has(base)) continue;
+    if (keys.includes(shortHash(keyOf(c.argv), 10))) return Object.keys(c.env || {}).length > 0;
+    return true;
+  }
+  return false;
+}
+
+const lineHash = (line) => shortHash(String(line).replace(/\s+/g, ' ').trim(), 10);
+
 // Session bookkeeping, inside updateSession. `turn` must be the current prompt's turn.
-export function noteFailure(turn, command, error) {
+export function noteFailure(turn, command, error, interrupted) {
   const code = exitCode(error);
-  if (code === 127 || code === 126 || code === 130 || code === 143) return; // not found, not runnable, interrupted
+  // No exit code (a timeout, a stop), interrupted, not found, not runnable, killed: not a lesson.
+  if (interrupted || code === null || code === 127 || code === 126 || code === 130 || code === 137 || code === 143) return;
   const keys = commandKeys(command);
   if (!keys.length) return;
-  turn.fails = [...(turn.fails || []), { k: keys, edited: false }].slice(-5);
+  turn.fails = [...(turn.fails || []), { k: keys, h: lineHash(command), edited: false, steps: false }].slice(-5);
 }
 
 export function noteEdit(turn) {
   for (const f of turn.fails || []) f.edited = true;
 }
 
+// A command that worked. Same command as a failure, and something was done differently: a step run
+// in between, a step or variable added in the line. The same line again is a flaky run; a narrower
+// run of the same command is not a lesson either.
 export function noteSuccess(turn, command) {
   if (!turn.fails || !turn.fails.length) return;
-  const keys = new Set(commandKeys(command));
+  const keys = commandKeys(command);
+  if (!keys.length) return;
   for (const f of turn.fails) {
-    if (!f.edited && f.k.some((k) => keys.has(k))) { turn.lesson = true; return; }
+    if (f.edited) continue;
+    if (f.k.some((k) => keys.includes(k))) {
+      if (f.steps || (lineHash(command) !== f.h && addedStep(command, f.k))) { turn.lesson = true; return; }
+    } else f.steps = true;
   }
 }
 

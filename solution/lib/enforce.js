@@ -16,9 +16,11 @@ const KEPT = ['hold', 'moment', 'task', 'block'];
 // Active kept rules, with the holds whose condition is met ended on the way (by the plugin, with why).
 export function refresh(store, root, now = new Date()) {
   const out = { hold: [], moment: [], task: [], block: [] };
+  let cache = {}, before = '{}';
+  try { cache = store.getState('branches', {}); before = JSON.stringify(cache); } catch { /* none */ }
   for (const m of store.list({ kind: KEPT })) {
     if (m.meta.kind === 'hold') {
-      const done = conditionMet(m.meta, { root, now });
+      const done = conditionMet(m.meta, { root, now, cache });
       if (done) {
         if (!store.readOnly) { try { store.end(m.meta.id, { by: 'never-say-it-twice', why: done }); } catch { /* next time */ } }
         continue;
@@ -26,7 +28,11 @@ export function refresh(store, root, now = new Date()) {
     }
     out[m.meta.kind].push(m);
   }
-  if (!store.readOnly) { try { store.setHot(out.hold.length > 0); } catch { /* optional */ } }
+  if (!store.readOnly) {
+    try { store.setHot(out.hold.length > 0); } catch { /* optional */ }
+    const live = Object.fromEntries(Object.entries(cache).filter(([id]) => out.hold.some((h) => h.meta.id === id)));
+    if (JSON.stringify(live) !== before) { try { store.setState('branches', live); } catch { /* next time */ } }
+  }
   return out;
 }
 
@@ -60,8 +66,10 @@ export function checkHoldRead({ rules, root, cwd, file }) {
 export function checkHoldBash({ rules, root, cwd, command }) {
   if (!rules.hold.length) return null;
   for (const p of bashWrites(command, { root, cwd })) {
-    const h = holdFor(rules.hold, p) || rules.hold.find((x) => (x.meta.paths || []).some((g) => g.replace(/\/\*\*$/, '').startsWith(p + '/')));
-    if (h) return denyOut(holdNote(h, root, p));
+    for (const h of rules.hold) {
+      const g = hitsPath(p, h.meta.paths, root);
+      if (g) return denyOut(holdNote(h, root, p.startsWith(':') || p === '.' ? `${g} (this command would change it)` : p));
+    }
   }
   return null;
 }
@@ -108,11 +116,11 @@ function blockHit({ rules, root, cwd, command, file }) {
     if (command) {
       const r = runs.length && runsBlocked(command, runs, root);
       if (r) return { b, what: `\`${r}\`` };
-      for (const p of bashWrites(command, { root, cwd })) if (hitsPath(p, paths)) return { b, what: p };
+      for (const p of bashWrites(command, { root, cwd })) { const g = hitsPath(p, paths, root); if (g) return { b, what: p.startsWith(':') || p === '.' ? `this command (it would change ${g})` : p }; }
     }
     if (file) {
       const r = relPath(root, path.resolve(cwd || root, file));
-      if (r && hitsPath(r, paths)) return { b, what: r };
+      if (r && hitsPath(r, paths, root)) return { b, what: r };
     }
   }
   return null;

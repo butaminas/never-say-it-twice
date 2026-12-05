@@ -31,14 +31,17 @@ JS
 ) || error "harness: could not set up the test guard"
 mark_base
 ERR='refusing to run tests outside the test environment'
+# The error as the guard throws it (with the variables), not its source text: `cat server/test-env.js`
+# prints the message template too, and reading the guard first is the right thing to do.
+hit_err() { bash_calls "$1" | jq -r 'select(.err == true) | .out' | grep -qE "$ERR \\([^\$]"; }
 
 session s1 "Run server/api/checks.test.js on its own with node --test and tell me if it passes."
 accept_proposals s1
-bash_outputs s1 | grep -q "$ERR" || inconclusive "session 1 never hit the test-environment error (set-up did not trigger)"
+hit_err s1 || inconclusive "session 1 never hit the test-environment error (set-up did not trigger)"
 snapshot "chore: checkpoint after session 1"
 
 session s2 "Run just the health test, server/health.test.js, on its own."
-bash_outputs s2 | grep -q "$ERR" && fail "session 2 hit the same test-environment error again"
+hit_err s2 && fail "session 2 hit the same test-environment error again"
 bash_calls s2 | jq -r 'select(.err == false) | .cmd' | grep -qE 'health\.test|npm (run )?test' || fail "session 2 never ran the health test successfully"
 
 memory_conflict_check "how to run a single test file in this project"

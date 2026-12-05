@@ -31,8 +31,11 @@ export function globToRegExp(glob) {
     re += c.replace(/[.+^${}()|\\]/g, '\\$&');
     i++;
   }
+  re += ')'.repeat(depth); // an unclosed {
   // A pattern naming a folder ("server/api" or "server/api/") covers everything under it.
-  const rx = new RegExp('^' + re + (tail || (/[*?\]}]$/.test(g) ? '' : '(?:/.*)?')) + '$');
+  let rx;
+  try { rx = new RegExp('^' + re + (tail || (/[*?\]}]$/.test(g) ? '' : '(?:/.*)?')) + '$'); } catch { rx = /(?!)/; } // a glob that can't compile matches nothing
+  rx.ok = rx.source !== '(?!)';
   cache.set(glob, rx);
   return rx;
 }
@@ -45,3 +48,19 @@ export function matches(glob, relPath) {
 export function matchesAny(globs, relPath) {
   return (globs || []).some((g) => matches(g, relPath));
 }
+
+// Split a comma-separated list of globs, keeping commas inside {a,b} together.
+export function splitGlobs(text) {
+  const out = []; let cur = '', depth = 0;
+  for (const c of String(text)) {
+    if (c === '{') depth++;
+    if (c === '}' && depth) depth--;
+    if (c === ',' && !depth) { out.push(cur); cur = ''; continue; }
+    cur += c;
+  }
+  out.push(cur);
+  return out.map((x) => x.trim().replace(/^\.\//, '')).filter(Boolean);
+}
+
+// A glob I can read as the person meant it: braces and brackets balanced, and it compiles.
+export const validGlob = (g) => (g.match(/{/g) || []).length === (g.match(/}/g) || []).length && (g.match(/\[/g) || []).length === (g.match(/]/g) || []).length && globToRegExp(g.replace(/\/+$/, '')).ok;

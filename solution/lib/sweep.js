@@ -79,7 +79,7 @@ export function syncKnowledge(store, sessionId, files, mode) {
     let text;
     // A file the baseline missed that is older than the baseline is the person's, not new.
     if (mode === 'sweep' && (b || st.mtimeMs > base._t)) {
-      const r = sweepLines(file, store.envValues, b ? new Set(b.h) : null);
+      const r = sweepLines(file, store.guardValues, b ? new Set(b.h) : null);
       if (!r) continue;
       removed += r.removed;
       text = r.text;

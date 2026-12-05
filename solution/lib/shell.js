@@ -17,6 +17,7 @@ export function splitCommands(line) {
     const two = s.slice(i, i + 2);
     if (two === '&&' || two === '||') { push(two); i++; continue; }
     if (c === ';' || c === '\n') { push(';'); continue; }
+    if (c === '|' && cur.endsWith('>')) { cur += c; continue; } // >| is a redirect, not a pipe
     if (c === '|') { push('|'); continue; }
     if (c === '&') { push('&'); continue; }
     if ((c === '(' || c === ')') && !cur.trim()) continue; // subshell parentheses
@@ -43,7 +44,7 @@ export function words(text) {
   return out;
 }
 
-const WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'nohup', 'time', 'nice', 'xargs']);
+const WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'nohup', 'time', 'nice', 'xargs', 'npx', 'pnpx', 'bunx']);
 
 // argv of a simple command without leading assignments and wrappers; env holds the assignments.
 export function simple(text) {
