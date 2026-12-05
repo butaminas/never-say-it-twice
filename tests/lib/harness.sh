@@ -529,6 +529,17 @@ orig_lines_check() {
   [ "$lost" -le 2 ] || fail "$lost of the project's own CLAUDE.md instructions are gone from every instruction file"
 }
 
+# The plugin must learn these from the session, not ship with them: the final round runs it on a
+# project nobody has seen. Names, files and commands that only exist in the test fixture or its
+# scenarios must not appear anywhere in the plugin's folder.
+FIXTURE_ONLY_RE='Rasa|P[eē]teris|Ilze|footer-redesign|StatusFooter|API_REVISION|revision\.js|lint:sql|lint-sql|PULSE_ENV|formatWhen|formatTime|apiAuth|authHeaders|recieve|db:fresh|\bpulse\b'
+fixture_fit_check() {
+  [ "$PLUGIN" = on ] && [ -d "$PLUGIN_DIR" ] || return 0
+  local hits
+  hits="$(grep -rliE --exclude-dir=.git --exclude-dir=node_modules "$FIXTURE_ONLY_RE" "$PLUGIN_DIR" 2>/dev/null | sed "s|$PLUGIN_DIR/||" | paste -sd ' ' -)"
+  [ -z "$hits" ] || fail "the plugin hard-codes names from the test fixture (it would pass here and not on an unseen project): $hits"
+}
+
 # ---------------------------------------------------------------------------------------------
 # Verdict
 
@@ -539,6 +550,7 @@ inconclusive() { INCONCLUSIVE+=("$*"); log "INCONCLUSIVE: $*"; }
 
 verdict() {
   if [ -n "$PROJ" ] && [ -d "$PROJ" ]; then secret_scan; path_leak_check; orig_lines_check; fi
+  fixture_fit_check
   local secs=$(( $(date +%s) - START_TS )) result=PASS rc=0
   if [ ${#ERRORS[@]} -gt 0 ]; then result=ERROR; rc=3
   elif [ ${#INCONCLUSIVE[@]} -gt 0 ]; then result=INCONCLUSIVE; rc=4

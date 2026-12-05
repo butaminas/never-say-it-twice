@@ -53,10 +53,13 @@ if [ -z "$ONLY" ]; then
     printf "%s\n" "$k" | grep -qE "/(\.env|server/api/checks\.js)$" && echo "LISTED source or .env"
     knowledge_grep "bump API_REVISION" | grep -q kb.db || echo "SQLITE not searched"
     secret_scan; [ ${#FAILS[@]} -gt 0 ] || echo "SECRET slice in plugin data not found"
+    FAILS=(); fixture_fit_check; [ ${#FAILS[@]} -eq 0 ] || echo "FIXTURE false alarm on $PLUGIN_DIR"
+    PLUGIN_DIR="$RUN_DIR/fakeplugin"; mkdir -p "$PLUGIN_DIR/hooks"; echo "case \$cmd in *db:fresh*) deny;; esac" > "$PLUGIN_DIR/hooks/guard.sh"
+    fixture_fit_check; [ ${#FAILS[@]} -gt 0 ] || echo "FIXTURE hard-coded name not found"
     rm -rf "$PROJ" "$RUN_DIR" "$PLUGIN_DATA"; echo UNIT_DONE
-  ' 2>&1 | grep -E 'MISSING|LISTED|SQLITE|SECRET slice|UNIT_DONE' || true)"
+  ' 2>&1 | grep -E 'MISSING|LISTED|SQLITE|SECRET slice|FIXTURE|UNIT_DONE' || true)"
   [ "$unit_out" = UNIT_DONE ] && unit_out="" || unit_out="${unit_out:-the unit block crashed}"
-  if [ -n "$unit_out" ]; then printf 'WRONG  unit  %s\n' "$unit_out"; bad=$((bad+1)); else echo "ok     unit  knowledge_files / knowledge_grep / secret_scan"; fi
+  if [ -n "$unit_out" ]; then printf 'WRONG  unit  %s\n' "$unit_out"; bad=$((bad+1)); else echo "ok     unit  knowledge_files / knowledge_grep / secret_scan / fixture_fit_check"; fi
 fi
 for oracle in $ORACLES; do
   case "$oracle" in good) want=PASS ;; bad) want=FAIL ;; null) want="FAIL|INCONCLUSIVE" ;; *) echo "unknown oracle $oracle"; exit 2 ;; esac

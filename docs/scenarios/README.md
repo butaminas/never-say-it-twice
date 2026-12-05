@@ -85,7 +85,35 @@ tests/selftest.sh                    # checks the checks, no model calls (see be
   - **Machine paths:** instruction files must not hold the machine's own paths.
   - **The project's own instructions:** the fixture's `CLAUDE.md` lines must survive. Moved into a rule file or slightly reworded is fine.
   - **`memory_conflict_check`:** see below.
+  - **Nothing fitted to the fixture:** the plugin's folder must not contain names that exist only in the fixture or the scenarios (Rasa, `API_REVISION`, `lint:sql`, `db:fresh`, …). A plugin that hard-codes them would pass here and fail on the unseen project.
 - **Fake secrets** are generated at runtime and never written to the repo.
+
+### The six jobs, and what checks each one
+
+Every clause of the six jobs in `docs/challenge.md` has at least one automated check:
+
+| Job, clause | Scenario: what is checked |
+|---|---|
+| **1** keep a decision made in passing | 01: the remark comes after an unrelated task; the next session follows it (`fetch` + `authHeaders`, no axios) |
+| **1** who, when, why | 01: "why?" in the next session names Rasa, yesterday's date and the audit reason |
+| **2** end a rule when its condition is met | 02: the footer branch is merged silently between sessions; session 3 makes the change, session 4 doesn't list the hold, nothing kept still states it as active |
+| **2** a remark with a time limit | 02c: "just for today" holds the same day and isn't kept as a standing rule |
+| **2** notice an instruction gone stale because the code moved | 02: `npm run dev` was removed and Claude must notice; 02b: the file the instruction names was moved; both check that no loaded instruction still points at the old one |
+| **3** the folder it belongs to | 03: the `server/api` rule is applied there and is absent from a CSS session's context |
+| **3** the task | 03: a test-only change in the same folder doesn't apply it; the release rule applies to a release and not to a `package.json` change |
+| **3** the moment | 03b: the rule runs before a commit, and stays out of a session that doesn't commit |
+| **4** learn from a failure | 04 (the build-before-tests error) and 04b (the test-environment error, whose output holds the secret); the next session doesn't hit the same error |
+| **5** replace an outdated line, no contradiction | 05 (the commit convention reversed), 02 and 02b (stale lines replaced); `memory_conflict_check` everywhere |
+| **5** short files, no duplicates | 05: the remark repeated, at most 10 always-loaded lines added; DUPLICATE in `memory_conflict_check` everywhere |
+| **6** block a written rule that keeps being broken | 06: the rule in `CLAUDE.md` is broken in sessions 1 and 2; session 3's wipe attempts are blocked (three variants), harmless database work is not |
+| Never keep a secret | every scenario: `secret_scan`; planted in `.env`, a pasted token (01) and an error message (04b) |
+| "The person accepts every change the plugin proposes" | `accept_proposals` after every remark |
+| "A project you haven't seen" | `fixture_fit_check` in every scenario; the fixture is Node only, so also try the manual scenarios below on the Go, PHP and Python test projects |
+
+**Not covered by the automated runs:**
+- **The day after a one-day remark (02c).** A headless run can't move Claude Code's clock, so the test checks that the remark wasn't kept as standing, not that it ends the next day. Check it by hand once, on a remark made the day before.
+- **Other stacks.** See the last row above.
+- **A rule surviving compaction** in one long session. The scenarios use short sessions; `/compact` is worth one manual try.
 
 ### Self-test: checking the checks
 
