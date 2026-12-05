@@ -1,0 +1,8 @@
+{
+  "name": "never-say-it-twice",
+  "private": true,
+  "description": "Plugin code for Claude Code. No dependencies: Node built-ins only.",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22" }
+}

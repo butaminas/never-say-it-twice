@@ -1,5 +1,22 @@
 {
   "name": "never-say-it-twice",
   "version": "0.1.0",
-  "description": "My entry for the Never say it twice challenge."
+  "description": "Project memory for Claude Code: keeps what was agreed and why, ends rules when they stop applying, brings them up only where they belong, learns from failures, keeps instructions clean, and blocks a rule that keeps getting broken.",
+  "author": { "name": "Mindaugas Kristutis" },
+  "license": "MIT",
+  "keywords": ["memory", "rules", "claude-md", "hooks", "team"],
+  "userConfig": {
+    "mode": {
+      "type": "string",
+      "title": "Mode",
+      "description": "solo: memories stay on this machine. team: memories are shared with your team through a git repo.",
+      "options": ["solo", "team"],
+      "default": "solo"
+    },
+    "team_repo": {
+      "type": "string",
+      "title": "Team memory repo",
+      "description": "Team mode only: the git URL of your team's memory repo. Your git must already have access to it."
+    }
+  }
 }

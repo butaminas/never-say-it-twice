@@ -1,0 +1,30 @@
+#!/bin/sh
+# nsit: the command Claude uses to record, place, end and list project memories.
+# Finds Node 22+ the same way hooks/run.sh does, then runs lib/cli.js.
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self"); case "$link" in /*) self=$link ;; *) self=$(dirname -- "$self")/$link ;; esac
+done
+root=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
+data=${NSIT_DATA:-${CLAUDE_PLUGIN_DATA:-}}
+
+candidates() {
+  printf '%s\n' "${NSIT_NODE:-}"
+  [ -n "$data" ] && [ -f "$data/node-path" ] && head -n 1 "$data/node-path"
+  command -v node 2>/dev/null
+  printf '%s\n' /opt/homebrew/bin/node /usr/local/bin/node /usr/bin/node "$HOME/.volta/bin/node"
+  ls -dr "$HOME"/.nvm/versions/node/v*/bin/node 2>/dev/null
+}
+exec 3<&0
+list=$(candidates)
+while IFS= read -r c; do
+  [ -n "$c" ] && [ -x "$c" ] || continue
+  "$c" "$root/lib/entry.cjs" cli "$@" <&3
+  rc=$?
+  [ "$rc" -eq 86 ] && continue
+  exit "$rc"
+done <<EOF_LIST
+$list
+EOF_LIST
+echo "nsit needs Node.js 22 or newer and found none. Install it, or set NSIT_NODE to its path." >&2
+exit 1

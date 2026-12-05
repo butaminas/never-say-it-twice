@@ -1,0 +1,26 @@
+# Unit tests of the plugin on the Node versions it supports (22, 24, 26) and the lowest 22 release.
+# Ubuntu only: macOS runners use private-repo minutes ten times faster. The full matrix, including the
+# end-of-life 23 and 25, runs locally with tests/node-matrix.sh.
+name: unit tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.0.0', '22', '24', '26']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: git config --global user.name ci && git config --global user.email ci@example.invalid
+      - run: node --version && node --test tests/unit/*.test.mjs
