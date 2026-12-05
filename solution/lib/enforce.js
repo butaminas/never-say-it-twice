@@ -39,7 +39,7 @@ export function refresh(store, root, now = new Date()) {
 function said(m, root) {
   const me = whoami(root);
   const why = m.meta.why ? `: ${m.meta.why}` : '';
-  return `"${m.body.split('\n')[0]}" — ${attribution(m.meta, { me })}${why}`;
+  return `${m.meta.audience === 'team' ? 'team rule ' : ''}"${m.body.split('\n')[0]}" — ${attribution(m.meta, { me })}${why}`;
 }
 
 const holdNote = (m, root, where) => `${P}${where} is on hold: ${said(m, root)}. It ends when: ${m.meta.until}. Leave it unchanged and tell the person why. If they lift the hold, run: nsit end ${m.meta.id} --why '<what they said>'.`;
@@ -134,7 +134,7 @@ function blockHit({ rules, root, cwd, command, file }) {
   return null;
 }
 
-const blockedText = (b, root, what) => `${P}stopped before it ran: ${what} breaks a rule that was broken before in this project: ${said(b, root)}. Nothing ran. Don't try another way to do the same thing; tell the person, and offer what the rule allows instead. Only they can lift it, by saying so in their own message (then: nsit end ${b.meta.id} --why '<their words>').`;
+const blockedText = (b, root, what) => `${P}stopped before it ran: ${what} breaks a rule that was broken before in this project: ${said(b, root)}. Nothing ran. Don't try another way to do the same thing; tell the person, and offer what the rule allows instead. Only they can lift it, by saying so in their own message (then: nsit end ${b.meta.id} --why '<their words>')${b.meta.audience === 'team' ? '; that lifts it for the whole team' : ''}.`;
 const watchText = (b, root, what) => `${P}held back: ${what} would break a rule recorded in this project: ${said(b, root)}. Tell the person. If they have changed the rule, record that (nsit end ${b.meta.id}); running it anyway counts as breaking it again, and from then on it is blocked.`;
 
 export function checkBlock({ rules, root, cwd, command, file, session, turnKey }) {

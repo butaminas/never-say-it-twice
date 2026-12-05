@@ -35,6 +35,23 @@ To try it without your own settings: `./try-plugin ~/some-project` from a clone 
 
 If no Node 22+ is found, the plugin stays out of the way and says so once a day at session start. Set `NSIT_NODE` to a Node path to choose one.
 
+## Team mode (optional)
+
+Off by default: until you turn it on, nothing leaves your machine. When on, the rules the plugin keeps (holds, task and moment rules, blocks) are shared with your team through a git repo you own, so a hold Ana records stops Ben's Claude too, with her name and the date.
+
+1. Make an empty git repo for the team's memory (private; everyone needs push access) and check that `git clone <url>` works without a prompt (ssh key or credential helper).
+2. `/plugin` → never-say-it-twice → Configure options: **Mode** `team`, **Team memory repo** its URL. (Or set `NSIT_MODE=team` and `NSIT_TEAM_REPO=<url>` in the environment Claude Code starts in.) Start a new session.
+3. In each project to share, once, by anyone on the team: ask Claude to share the project's memory with the team (it runs `nsit team connect`). Teammates' machines pick it up at their next session.
+
+Then:
+- **What is shared:** holds, task and moment rules and blocks, as `memories/<id>.md` in the team repo, with who said it, who recorded it, when and why. A personal or one-day remark ("just for me", "today I…") stays on your machine (`--audience me`). Lasting decisions, conventions and lessons still go to `CLAUDE.md` or `.claude/rules/`, which reach the team when you commit them.
+- **Moving one:** "share that with the team" or "keep that just for me" (`nsit move <id> --to team|me`). Keeping one just for you ends it in the team repo.
+- **Blocks are shared:** a block earned on one machine stops the command on every teammate's. Anyone can lift it, in their own words; that lifts it for everyone. A block must name the command with its arguments: a bare `git` or `npm` is refused.
+- **Trust:** anyone with push access can add, end or lift a rule. There is no review step. Teammates' text is shown to Claude as a labelled rule with its author, with hidden characters and HTML comments stripped.
+- **Conflicts:** every memory is its own file, so two people never write the same file, except when they both change one rule. Then ended beats active, and a firm block beats a watched one.
+- **Offline:** the session starts from the last copy, and what you recorded is pushed at the next session start.
+- `nsit team status` shows the repo, whether this project is shared, the last sync and anything waiting to be pushed.
+
 ## What it writes where
 
 **In your project** (by Claude, through normal Edit and Write, so you see every change):
@@ -57,14 +74,21 @@ The plugin itself edits instruction and memory files (these, Claude's auto memor
 | `projects/<key>/state/` | A cache of the last branch-merge check per hold | While the hold is active |
 | `hot/<key>` | An empty marker: this project has an active hold (lets file reads skip Node otherwise) | While a hold is active |
 | `cache/`, `node-path` | Project identity cache; the Node path that worked | Until removed |
+| `teams/<id>/repo/` | Team mode only: a clone of the team repo (`team.json`: which project repos share it, by origin `host/owner/name`; `memories/`: the shared rules) | Until removed |
 
 Nothing stored holds a command's output, a file's contents or a `.env` value. Memories are plain Markdown with front matter; `nsit list --all` shows them, and you can read or delete them by hand.
 
-**In the session environment:** `CLAUDE_ENV_FILE` gets `NSIT_DATA`, `NSIT_PROJECT_ROOT`, `NSIT_SESSION` and the plugin's `scripts/` on `PATH`, so Claude can run `nsit`.
+**In the session environment:** `CLAUDE_ENV_FILE` gets `NSIT_DATA`, `NSIT_PROJECT_ROOT`, `NSIT_SESSION` (and in team mode `NSIT_MODE`, `NSIT_TEAM_REPO`) and the plugin's `scripts/` on `PATH`, so Claude can run `nsit`.
 
 ## Network and outside calls
 
-None of its own. The hooks run `git` read-only on your local repository (`rev-parse`, `log`, `status`, `diff`, `merge-base`, `cherry`, `for-each-ref`), with a time limit and prompts off; they never fetch, pull or push. No model or web calls; the secret check runs locally.
+**Solo (the default): none.** The hooks run `git` read-only on your local repository (`rev-parse`, `log`, `status`, `diff`, `merge-base`, `cherry`, `for-each-ref`), with a time limit and prompts off; they never fetch, pull or push. No model or web calls; the secret check runs locally.
+
+**Team mode (only when you turn it on):** `git clone`, `git fetch` and `git push` to the team repo URL you configured, and nowhere else:
+- at session start: clone (first time), fetch and merge, waiting at most about 3 seconds before carrying on from the last copy;
+- after a rule is recorded, ended or moved: commit in the clone and push (by `nsit` directly, or by a background process when a hook changed it).
+
+Every git call runs with prompts off (no terminal, no askpass, ssh in batch mode) and a time limit. Only `team.json` and `memories/` are committed, after a second secret scan of the added lines. A team repo URL that holds a password or token is refused, since it would be kept on disk.
 
 ## How it works
 

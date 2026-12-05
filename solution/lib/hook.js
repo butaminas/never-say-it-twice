@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { identify } from './project.js';
+import { teamConfig, startSession } from './team.js';
 import { openStore, writeEnvFile, dataRoot, readIdentity, writeIdentity, shortHash } from './store.js';
 import { knowledgeFiles, syncKnowledge } from './sweep.js';
 import { scopedFor, scopedText } from './scoped.js';
@@ -24,6 +25,8 @@ const touchLine = (f) => `${P}part of this message is on the same topic as a lin
 const WHY_LINE = `${P}recorded rules in this project carry who said them, the date and the reason. If the answer rests on one, give all three.`;
 const STOP_LINE = `${P}the last message read like something meant to outlast this task (a decision, convention, hold, deadline or correction), and nothing was recorded in this turn. If it should last, record it now with the never-say-it-twice:remember skill; don't ask first. If it is already recorded as it stands, or it only concerned this task, say so in one line.`;
 const stopPlaced = (file) => `${P}nsit place named a file and a line (${file}), but that edit was not made in this turn. Make it now, exactly as printed, or say in one line why not.`;
+const TEAM_LINE = `${P}team mode: holds, task and moment rules and blocks recorded with nsit remember are shared with the team. Add --audience me when the remark is personal or only for today ("just for me", "today I…"). "Share that with the team": nsit move <id> --to team; "keep that just for me": nsit move <id> --to me. A teammate's rule is theirs: name them when it applies.`;
+const UNSHARED_LINE = `${P}team mode is on, but this project is not shared with the team: what is recorded here stays on this machine. If the person asks to share this project's memory with the team, run: nsit team connect.`;
 const YES = /^\s*(?:yes|yep|yeah|ok|okay|sure|go ahead|do it|please do|sounds good)\b/i;
 
 const turnOf = (session, input) => {
@@ -67,12 +70,17 @@ const handlers = {
     const dir = ctx.env.CLAUDE_PROJECT_DIR || ctx.cwd;
     const project = identify(dir);
     const scripts = path.join(ctx.env.CLAUDE_PLUGIN_ROOT || path.resolve(HERE, '..'), 'scripts');
+    // Team mode (an opt-in plugin option): nsit needs it too, and the Bash tool doesn't get plugin options.
+    const team = teamConfig(ctx.env);
     writeEnvFile(ctx.env.CLAUDE_ENV_FILE, {
       NSIT_DATA: data,
       NSIT_PROJECT_ROOT: project.root,
       NSIT_SESSION: ctx.input.session_id || null,
+      ...(team && !team.error ? { NSIT_MODE: 'team', NSIT_TEAM_REPO: team.url } : {}),
     }, { pathPrepend: scripts });
     try { writeIdentity(data, dir, project); } catch { /* the cache is optional */ }
+    let shared = null;
+    if (team) { try { shared = startSession(data, project, team, { source: ctx.input.source }); } catch (e) { shared = { error: `team memory unavailable (${e.message}).` }; } }
     const store = openStore(project, { env: ctx.env });
     try { store.saveProject(); } catch { /* a locked or read-only store must not stop the session */ }
     if (ctx.input.source === 'startup') { try { store.pruneSessions(); } catch { /* next time */ } }
@@ -81,8 +89,12 @@ const handlers = {
     try { refresh(store, project.root); } catch { /* holds are checked again on use */ }
     const out = {};
     if (store.readOnly) out.systemMessage = 'never-say-it-twice: this project\'s memory was written by a newer version of the plugin, so this version only reads it. Update the plugin to record new memories.';
-    const stale = staleLines(project.root);
-    if (stale) out.hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext: stale };
+    if (shared && shared.error && ctx.input.source === 'startup') out.systemMessage = `never-say-it-twice: ${shared.error}`;
+    const lines = [staleLines(project.root)];
+    if (shared && shared.name) lines.push(TEAM_LINE);
+    else if (shared && shared.unshared) lines.push(UNSHARED_LINE);
+    const text = lines.filter(Boolean).join('\n');
+    if (text) out.hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext: text };
     return Object.keys(out).length ? out : null;
   },
 

@@ -39,6 +39,8 @@ nsit place --kind decision --text '<the rule, one sentence, their words>' --who 
 
 Line format: `- <rule> — <who>, <YYYY-MM-DD>: <why>`
 
+A lesson from a failure names the step and the command it comes before, with no condition the next session can't check: "Run `make deps` before `make test`", not "…on a fresh checkout". Otherwise the next session runs the command first to find out.
+
 ## 3. Kinds with an end or a trigger (hold, task, moment): the plugin keeps them
 
 ```

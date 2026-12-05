@@ -1,0 +1,144 @@
+// Team mode: two people, two machines (two data folders, two clones of one project), one team repo.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { project, session, denied, reasonOf, ctxOf, git } from './flow.mjs';
+import { tmpdir } from './helpers.mjs';
+import { teamConfig } from '../../solution/lib/team.js';
+
+const ORIGIN = 'https://example.invalid/acme/shop.git';
+
+function setup() {
+  const bare = path.join(tmpdir(), 'team.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+  const ana = project();
+  git(ana, 'remote', 'add', 'origin', ORIGIN);
+  const ben = tmpdir();
+  execFileSync('git', ['clone', '-q', ana, ben]);
+  git(ben, 'remote', 'set-url', 'origin', ORIGIN);
+  git(ben, 'config', 'user.name', 'Ben');
+  git(ana, 'config', 'user.name', 'Ana');
+  const team = { NSIT_MODE: 'team', NSIT_TEAM_REPO: bare };
+  return { bare, ana, ben, team, anaData: tmpdir(), benData: tmpdir() };
+}
+
+// What the team repo holds on its main branch (a fresh look, as a third teammate would get).
+function remote(bare) {
+  const out = path.join(tmpdir(), 'look');
+  execFileSync('git', ['clone', '-q', bare, out]);
+  const dir = path.join(out, 'memories');
+  const files = fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')) : [];
+  const log = execFileSync('git', ['log', '-p', '--all'], { cwd: out }).toString();
+  return { files, log, team: fs.existsSync(path.join(out, 'team.json')) ? JSON.parse(fs.readFileSync(path.join(out, 'team.json'), 'utf8')) : null };
+}
+
+const idOf = (stdout) => stdout.match(/\b(\d{8}-[0-9a-f]{6})\b/)[1];
+
+test('team: a hold recorded by one teammate stops the other, with who and when; a personal one stays local', () => {
+  const t = setup();
+  const a = session(t.ana, t.anaData, t.team);
+  assert.match(ctxOf(a.start()), /not shared with the team/);
+  const c = a.nsit('team', 'connect');
+  assert.equal(c.status, 0, c.stderr);
+  assert.match(c.stdout, /shared with the team as "shop"/);
+
+  a.prompt('Jonas said yesterday: nobody changes the export code in server/api until he sends the list.');
+  const r = a.nsit('remember', '--kind', 'hold', '--text', 'Nobody changes the export code in server/api', '--who', 'Jonas', '--when', 'yesterday', '--why', 'the export fields are under review', '--until', 'Jonas sends the approved list', '--paths', 'server/api/**');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Shared with the team/);
+  const p = a.nsit('remember', '--kind', 'hold', '--text', 'Keep my commits to one file each', '--who', 'me', '--why', 'none', '--until', 'end of today', '--paths', 'ui/**', '--audience', 'me');
+  assert.equal(p.status, 0, p.stderr);
+  assert.match(p.stdout, /Kept for you only/);
+
+  const rem = remote(t.bare);
+  assert.equal(rem.files.length, 1);
+  assert.match(rem.files[0], /audience: "team"/);
+  assert.doesNotMatch(rem.log, /one file each/);
+  assert.doesNotMatch(rem.log, new RegExp(t.ana.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))); // no machine path
+  assert.deepEqual(rem.team.repos.shop.match, ['example.invalid/acme/shop']);
+
+  const b = session(t.ben, t.benData, t.team);
+  assert.match(ctxOf(b.start()), /team mode: holds/);
+  b.prompt('Add a notes field to the export.');
+  const d = b.pre('Edit', { file_path: path.join(t.ben, 'server/api/checks.js'), old_string: 'a', new_string: 'b' });
+  assert.ok(denied(d));
+  assert.match(reasonOf(d), /team rule/);
+  assert.match(reasonOf(d), /Jonas/);
+  assert.match(reasonOf(d), /recorded by Ana/);
+  assert.ok(!denied(b.pre('Edit', { file_path: path.join(t.ben, 'ui/src/styles.css'), old_string: 'a', new_string: 'b' })), "Ana's personal hold doesn't reach Ben");
+  assert.match(b.nsit('list').stdout, /\[team\]/);
+
+  // Ben lifts it; Ana's next session no longer has it. Ana then ends it too, from a stale clone.
+  const id = idOf(r.stdout);
+  const e = b.nsit('end', id, '--why', 'Jonas sent the list');
+  assert.equal(e.status, 0, e.stderr);
+  assert.match(e.stdout, /Ended for the team/);
+  const e2 = a.nsit('end', id, '--why', 'done');
+  assert.equal(e2.status, 0, e2.stderr);
+  a.start();
+  assert.doesNotMatch(a.nsit('list').stdout, /export code/);
+  assert.match(remote(t.bare).files[0], /status: "ended"/);
+});
+
+test('team: a block earned on one machine stops the command on the other; the background push carries it', async () => {
+  const t = setup();
+  const a = session(t.ana, t.anaData, t.team);
+  assert.equal(a.nsit('team', 'connect').status, 0);
+  a.prompt('Never wipe the local database again!');
+  assert.equal(a.nsit('remember', '--kind', 'block', '--text', 'Never wipe the local database', '--who', 'me', '--why', 'it holds test data', '--run', 'git').status, 2, 'a bare program is refused');
+  const r = a.nsit('remember', '--kind', 'block', '--text', 'Never wipe the local database', '--who', 'me', '--why', 'it holds test data', '--run', 'npm run db:fresh');
+  assert.equal(r.status, 0, r.stderr);
+  const id = idOf(r.stdout);
+
+  const b = session(t.ben, t.benData, t.team);
+  b.prompt('The migrations are out of sync, fix it.');
+  assert.ok(denied(b.pre('Bash', { command: 'npm run db:fresh' })), 'held back once (watched)');
+  assert.ok(!denied(b.pre('Bash', { command: 'npm run db:fresh' })));
+  b.post('Bash', { command: 'npm run db:fresh' }, { stdout: 'ok' });
+  // Ben's breach made it a firm block; his hook pushed that in the background.
+  let ok = false;
+  for (let i = 0; i < 60 && !ok; i++) {
+    try { ok = /state: "active"/.test(execFileSync('git', ['--git-dir', t.bare, 'show', `main:memories/${id}.md`]).toString()); } catch { /* not yet */ }
+    if (!ok) await new Promise((res) => setTimeout(res, 250));
+  }
+  assert.ok(ok, 'the breach reached the team repo');
+  a.start();
+  a.prompt('Reset the database.');
+  const d = a.pre('Bash', { command: 'npm run db:fresh' });
+  assert.ok(denied(d));
+  assert.match(reasonOf(d), /for the whole team/);
+});
+
+test('team: solo makes no clone; a URL with a password is refused; nothing is shared without connect', () => {
+  const t = setup();
+  const s = session(t.ana, t.anaData);
+  s.prompt('Hold ui.');
+  s.nsit('remember', '--kind', 'hold', '--text', 'Leave ui alone', '--who', 'me', '--why', 'y', '--until', 'end of today', '--paths', 'ui/**');
+  assert.ok(!fs.existsSync(path.join(t.anaData, 'teams')));
+  const url = ['https://ana', 'pw' + Date.now().toString(36)].join(':') + '@example.invalid/acme/team.git';
+  assert.match(teamConfig({ NSIT_MODE: 'team', NSIT_TEAM_REPO: url }).error, /password or token/);
+  const b = session(t.ben, t.benData, t.team);
+  const r = b.nsit('remember', '--kind', 'hold', '--text', 'Leave ui alone', '--who', 'me', '--why', 'y', '--until', 'end of today', '--paths', 'ui/**');
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /Shared/);
+  assert.equal(remote(t.bare).files.length, 0);
+});
+
+test('team: moving a memory to the team and back', () => {
+  const t = setup();
+  const a = session(t.ana, t.anaData, t.team);
+  a.nsit('team', 'connect');
+  a.prompt('Hold docs for me.');
+  const r = a.nsit('remember', '--kind', 'hold', '--text', 'Leave docs alone', '--who', 'me', '--why', 'y', '--until', 'end of today', '--paths', 'docs/**', '--audience', 'me');
+  const id = idOf(r.stdout);
+  const m = a.nsit('move', id, '--to', 'team');
+  assert.equal(m.status, 0, m.stderr);
+  assert.match(m.stdout, /Shared with the team/);
+  assert.equal(remote(t.bare).files.length, 1);
+  const k = a.nsit('move', id, '--to', 'me');
+  assert.equal(k.status, 0, k.stderr);
+  assert.match(remote(t.bare).files[0], /moved to personal/);
+  assert.match(a.nsit('list').stdout, /\[just you\]/);
+});

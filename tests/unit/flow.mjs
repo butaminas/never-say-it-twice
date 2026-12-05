@@ -21,8 +21,8 @@ export function hook(event, input, env) {
   return r.stdout ? JSON.parse(r.stdout) : null;
 }
 
-export function session(root, data = tmpdir()) {
-  const env = { CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: root, CLAUDE_ENV_FILE: path.join(tmpdir(), 'env') };
+export function session(root, data = tmpdir(), extra = {}) {
+  const env = { CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: root, CLAUDE_ENV_FILE: path.join(tmpdir(), 'env'), ...extra };
   const sid = crypto.randomUUID();
   const base = { session_id: sid, cwd: root, transcript_path: path.join(tmpdir(), 'projects/x', sid + '.jsonl') };
   hook('SessionStart', { ...base, source: 'startup' }, env);
@@ -36,7 +36,7 @@ export function session(root, data = tmpdir()) {
     start() { return hook('SessionStart', { ...base, source: 'startup' }, env); },
     stop(active = false) { return hook('Stop', { ...base, prompt_id: pid, stop_hook_active: active }, env); },
     nsit(...args) {
-      const r = spawnSync(path.join(SOLUTION, 'scripts/nsit'), args, { cwd: root, encoding: 'utf8', env: { ...process.env, NSIT_DATA: data, NSIT_PROJECT_ROOT: root, NSIT_SESSION: sid } });
+      const r = spawnSync(path.join(SOLUTION, 'scripts/nsit'), args, { cwd: root, encoding: 'utf8', env: { ...process.env, ...extra, NSIT_DATA: data, NSIT_PROJECT_ROOT: root, NSIT_SESSION: sid } });
       return r;
     },
   };

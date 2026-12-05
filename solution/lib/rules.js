@@ -479,9 +479,12 @@ function spellings(run, root) {
 // One command covers another: the same package script under any manager (npm run x, pnpm x,
 // yarn x, npm run-script x), or the same words in order with the options anywhere and in any order
 // (git push --force covers git push origin main --force; rm -rf covers rm -fr and rm -r -f).
+// A bare program (git, npm, rm) is never a pattern: it would stop every use of the tool.
+export const tooBroad = (argv) => argv.length < 2 && !String(argv[0] || '').includes('/');
 function covers(have, want) {
   const hs = scriptName(have), ws = scriptName(want);
   if (ws) return hs === ws;
+  if (tooBroad(want)) return false;
   if (have[0] !== want[0]) return false;
   const flags = (argv) => new Set(argv.slice(1).filter((x) => /^-/.test(x)).flatMap((x) => (/^-[a-zA-Z]{2,}$/.test(x) ? [...x.slice(1)].map((ch) => '-' + ch) : [x.replace(/=.*$/, '')])));
   const plain = (argv) => argv.slice(1).filter((x) => !/^-/.test(x));

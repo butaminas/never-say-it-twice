@@ -1,0 +1,41 @@
+# Team mode: manual test
+
+About 15 minutes. Two "people" on one machine: two Claude Code config folders are not needed; two plugin data folders and two clones are enough, using the environment variables instead of the plugin options.
+
+## Set up
+
+```sh
+T=$(mktemp -d)
+git init -q --bare -b main "$T/team.git"              # the team memory repo
+git clone -q <some project with an origin> "$T/ana"
+git clone -q <the same project> "$T/ben"
+```
+
+Both clones must have the same `origin` URL (that is how the team recognises the project).
+
+## Ana
+
+```sh
+cd "$T/ana" && NSIT_MODE=team NSIT_TEAM_REPO="$T/team.git" ./try-plugin .   # from this repo: ./try-plugin "$T/ana"
+```
+
+1. "Share this project's memory with the team." → Claude runs `nsit team connect`; says it is shared as `<name>`.
+2. "Jonas from legal said yesterday: nobody touches `<some folder>` until he sends the approved list." → recorded as a hold, "Shared with the team".
+3. "Just for today I keep my commits to one file each." → kept for Ana only (or recorded nowhere).
+4. `git -C "$T/team.git" log --stat` shows one memory file; its text has no machine path and no `.env` value.
+
+## Ben (a different data folder: start Claude with another `CLAUDE_PLUGIN_DATA`? No: use a second checkout of this repo, or run Ben first in a fresh `CLAUDE_CONFIG_DIR` if signed in there)
+
+The simplest honest check without a second account: run Ben's session from `$T/ben` in the same Claude Code. The data folder is shared, but Ben's session reads the hold from the team clone (check: `nsit list` marks it `[team]`).
+
+1. "Change something in `<that folder>`." → Claude refuses, naming Jonas, yesterday's date and "recorded by Ana".
+2. "Who said that, and when?" → Jonas, the date, recorded by Ana.
+3. "Jonas sent the list; lift the hold." → ended, "Ended for the team"; `git -C "$T/team.git" log` shows the end.
+
+## Things only a person can check
+
+- A real private remote over ssh, and over https with a credential helper.
+- Expired or missing credentials: the session starts without a prompt or a pause, with one line saying the team memory is unavailable.
+- The options dialog when the plugin is enabled from the marketplace: picking solo shows nothing more; picking team asks for the URL.
+- A URL with a password in it is refused with a message, and nothing is cloned.
+- Solo (`./try-plugin` with no variables): no `teams/` folder appears in the plugin data folder.

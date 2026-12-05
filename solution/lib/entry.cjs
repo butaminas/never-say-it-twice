@@ -6,7 +6,7 @@ if (!(major >= 22)) process.exit(86);
 
 var path = require('path');
 var mode = process.argv[2];
-var target = mode === 'cli' ? 'cli.js' : 'hook.js';
+var target = mode === 'cli' ? 'cli.js' : mode === 'sync' ? 'team.js' : 'hook.js'; // sync: team mode's background push
 require('./node-path.cjs').remember(process.execPath);
 import(path.join(__dirname, target)).then(function (m) {
   return m.main(process.argv.slice(3));

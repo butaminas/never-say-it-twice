@@ -12,6 +12,8 @@ import { findSecrets, envNamesIn } from './secrets.js';
 import { PROV, rulePart, normLine } from './text.js';
 import { parseUntil, conditionMet, taskWords } from './rules.js';
 import { commands as shellCommands } from './shell.js';
+import { canonical, tooBroad } from './rules.js';
+import { teamConfig, connect, describe, push as teamPush } from './team.js';
 
 // A program name that resolves: a path to a file, or a name found on PATH.
 function onPath(prog) {
@@ -33,9 +35,22 @@ const HELP = `nsit: project memory for Claude Code (never-say-it-twice)
   nsit end <id> --why '…'        a kept rule no longer applies
   nsit list [--all] [--kind k]    what is recorded (--all includes ended ones)
   nsit status                     where this project's memories are kept
+  team mode only:
+  nsit remember … --audience me   keep it for yourself (personal, or only for today); default: the team
+  nsit move <id> --to team|me     share a memory with the team, or keep it just for yourself
+  nsit team status|connect        the team repo, and sharing this project's memory with the team
 `;
 
 const BOOLEAN = new Set(['all', 'as-is', 'json']);
+
+// After a change to the team clone: push it now, and say what happened.
+function shareNote(store) {
+  if (!store.team) return '';
+  const c = store.team.lastCommit || {};
+  if (c.error) return ` Not shared: ${c.error}.`;
+  const p = teamPush(store.team.dir, { envValues: store.envValues });
+  return p.error ? ` Saved for the team; the push failed (${p.error}) and is retried at the next session start.` : ' Shared with the team.';
+}
 
 // --flag value, --flag=value; boolean flags never take a value (so `--all hold` keeps `hold`).
 export function parseArgs(argv) {
@@ -83,15 +98,15 @@ const commands = {
 
   status() {
     const project = projectHere();
-    const store = openStore(project);
+    const store = openStore(project, { push: 'none' });
     const active = store.list().length, all = store.list({ status: null }).length;
-    out(`project: ${project.root}\nstore: ${store.dir}\nmemories: ${active} active, ${all - active} ended\nnode: ${process.version}`);
+    out(`project: ${project.root}\nstore: ${store.dir}\nmemories: ${active} active, ${all - active} ended\nnode: ${process.version}\n${describe(dataRoot(), project)}`);
     return 0;
   },
 
   place({ opt }) {
     const project = projectHere();
-    const store = openStore(project);
+    const store = openStore(project, { push: 'none' });
     const r = place(opt, { root: project.root, envValues: store.guardValues });
     out(r.text);
     markTurn(store, { placed: r.target, placed_line: shortHash(normLine(r.line)) });
@@ -100,7 +115,7 @@ const commands = {
 
   remember({ opt }) {
     const project = projectHere();
-    const store = openStore(project);
+    const store = openStore(project, { push: 'none' });
     const kind = opt.kind;
     if (['decision', 'convention', 'lesson'].includes(kind)) throw new Refusal(2, `nsit remember: --kind ${kind} lives in the project's files. Use: nsit place --kind ${kind} …`);
     if (!KEPT[kind]) throw new Refusal(2, 'nsit remember: --kind must be hold, task, moment or block. For a decision, convention or lesson use: nsit place');
@@ -121,6 +136,9 @@ const commands = {
     const me = whoami(project.root);
     const decided = String(resolveWho(opt.who, project.root)).split(/, | and /);
     const meta = { kind, decided_by: decided, said_at: said, recorded_by: me, why: /^none$/i.test(opt.why) ? null : opt.why };
+    if (opt.audience !== undefined && !['me', 'team'].includes(opt.audience)) throw new Refusal(2, "nsit remember: --audience is me (just for the person) or team.");
+    // In team mode a kept rule is for the team unless it is personal; elsewhere every memory is personal.
+    meta.audience = store.team && opt.audience !== 'me' ? 'team' : 'me';
     let ends = '';
     if (kind === 'hold') {
       meta.until = opt.until;
@@ -146,6 +164,8 @@ const commands = {
     }
     if (kind === 'block') {
       meta.run = typeof opt.run === 'string' ? list(opt.run) : [];
+      const broad = meta.run.find((r) => { const c = shellCommands(r); return c.length === 1 && tooBroad(canonical(c[0].argv)); });
+      if (broad) throw new Refusal(2, `nsit remember: --run '${broad}' would stop every use of that program. Give the command that breaks the rule, with its arguments (e.g. '${broad} <what it was run with>').`);
       meta.paths = typeof opt.paths === 'string' ? splitGlobs(opt.paths) : [];
       // A rule that was already written down was the reminder, and it failed: it blocks at once.
       // An unwritten one is watched: the next attempt is held back once, and a second breach blocks.
@@ -157,16 +177,18 @@ const commands = {
         ? ' It is in force now: what it covers is stopped before it runs. Only the person can lift it, in their own message.'
         : ' Next time, what it covers is held back once as a reminder; if it is broken again it is blocked.';
     }
-    const { meta: saved } = store.write(meta, String(opt.text));
+    const saved_ = store.write(meta, String(opt.text));
+    const saved = saved_.meta;
     if (kind === 'hold') { try { store.setHot(true); } catch { /* optional */ } }
-    out(`Recorded ${kind} ${saved.id} (${attribution(saved, { me })}).${ends.replace('<id>', saved.id)} It is kept by the plugin and comes up by itself; don't also write it to CLAUDE.md, a rule file or auto memory.`);
+    const shared = saved_.team ? shareNote(store) : store.team ? ' Kept for you only, not shared with the team.' : '';
+    out(`Recorded ${kind} ${saved.id} (${attribution(saved, { me })}).${ends.replace('<id>', saved.id)}${shared} It is kept by the plugin and comes up by itself; don't also write it to CLAUDE.md, a rule file or auto memory.`);
     markTurn(store, { recorded: true });
     return 0;
   },
 
   end({ pos, opt }) {
     const project = projectHere();
-    const store = openStore(project);
+    const store = openStore(project, { push: 'none' });
     const id = pos[0];
     const active = store.list();
     const listing = active.map(({ meta, body }) => `${meta.id} ${meta.kind} "${body.split('\n')[0].slice(0, 40)}"`).join('; ') || 'none';
@@ -182,15 +204,58 @@ const commands = {
     }
     if (findSecrets(String(opt.why), { envValues: store.envValues }).length) throw new Refusal(3, 'nsit end: the reason holds what looks like a secret. Run it again without the value.');
     const by = opt.who ? resolveWho(opt.who, project.root) : whoami(project.root);
-    store.end(id, { by, why: opt.why });
-    out(`Ended ${id} (${cur.meta.kind}): "${cur.body.split('\n')[0]}". Reason: ${opt.why}.`);
+    const r = store.end(id, { by, why: opt.why });
+    out(`Ended ${id} (${cur.meta.kind}): "${cur.body.split('\n')[0]}". Reason: ${opt.why}.${r.team ? shareNote(store).replace('Shared with', 'Ended for') : ''}`);
     markTurn(store, { recorded: true });
     return 0;
   },
 
+  move({ pos, opt }) {
+    const project = projectHere();
+    const store = openStore(project, { push: 'none' });
+    const id = pos[0], to = opt.to;
+    if (!store.team) throw new Refusal(2, 'nsit move: team mode is off for this project, so every memory is already just yours. (nsit team status says why.)');
+    if (!id || !['team', 'me'].includes(to)) throw new Refusal(2, 'nsit move: give the id and --to team or --to me (nsit list shows the ids).');
+    const cur = /^\d{8}-[0-9a-f]{6}$/.test(id) ? store.read(id) : null;
+    if (!cur || cur.meta.status !== 'active') throw new Refusal(2, `nsit move: no active memory ${id} (nsit list shows the ids).`);
+    if ((cur.meta.audience === 'team') === (to === 'team')) { out(`${id} is already ${to === 'team' ? 'shared with the team' : 'just yours'}.`); return 0; }
+    const { id: _id, status: _s, audience: _a, repo: _r, ...rest } = cur.meta;
+    if (to === 'team') {
+      const r = store.write({ ...rest, id: cur.meta.id, audience: 'team' }, cur.body);
+      store.remove(cur.meta.id);
+      out(`Moved ${id} to the team memory (${cur.meta.kind}: "${cur.body.split('\n')[0]}").${r.team ? shareNote(store) : ''}`);
+    } else {
+      const by = whoami(project.root);
+      const { meta: mine } = store.write({ ...rest, audience: 'me' }, cur.body);
+      store.end(id, { by, why: 'moved to personal' });
+      out(`Kept just for you as ${mine.id}; ended in the team memory.${shareNote(store).replace('Shared with', 'Ended for')}`);
+    }
+    if (cur.meta.kind === 'hold') { try { store.setHot(true); } catch { /* optional */ } }
+    markTurn(store, { recorded: true });
+    return 0;
+  },
+
+  team({ pos, opt }) {
+    const project = projectHere();
+    const sub = pos[0] || 'status';
+    if (sub === 'status') { out(describe(dataRoot(), project)); return 0; }
+    if (sub === 'connect') {
+      const cfg = teamConfig();
+      if (!cfg) throw new Refusal(2, 'nsit team connect: team mode is off. Turn it on in /plugin → never-say-it-twice → Configure options (Mode: team, Team memory repo: its git URL), then start a new session.');
+      if (cfg.error) throw new Refusal(2, `nsit team connect: ${cfg.error}`);
+      const store = openStore(project, { push: 'none' });
+      const r = connect(dataRoot(), cfg, project, { name: typeof opt.name === 'string' ? opt.name : null, envValues: store.envValues });
+      if (r.error) throw new Refusal(1, `nsit team connect: ${r.error}`);
+      out(r.already ? `This project is already shared with the team as "${r.name}".`
+        : `This project is now shared with the team as "${r.name}". Holds, task and moment rules and blocks recorded from now on are shared${r.pushed ? '' : ` (the push failed: ${r.pushError}; it is retried at the next session start)`}. To share one recorded earlier: nsit move <id> --to team.`);
+      return 0;
+    }
+    throw new Refusal(2, 'nsit team: status or connect');
+  },
+
   list({ opt }) {
     const project = projectHere();
-    const store = openStore(project);
+    const store = openStore(project, { push: 'none' });
     const items = store.list({ status: opt.all ? null : 'active', kind: typeof opt.kind === 'string' ? opt.kind : null });
     const native = opt.kind ? [] : provenanceLines(project.root);
     if (!items.length && !native.length) { out('No memories recorded for this project.'); return 0; }
@@ -200,7 +265,8 @@ const commands = {
         : meta.kind === 'task' ? ` for: ${meta.task}`
         : meta.kind === 'moment' ? ` before: ${meta.before}`
         : meta.kind === 'block' ? ` ${meta.state === 'active' ? 'blocks' : 'watches'}: ${[...(meta.run || []), ...(meta.paths || [])].join(', ')}` : '';
-      out(`${meta.id}  ${meta.kind}${meta.status === 'ended' ? ' (ended)' : ''}  ${attribution(meta, { me })}${extra}\n  ${body.split('\n')[0]}`);
+      const who = store.team ? (meta.audience === 'team' ? '  [team]' : '  [just you]') : '';
+      out(`${meta.id}  ${meta.kind}${meta.status === 'ended' ? ' (ended)' : ''}${who}  ${attribution(meta, { me })}${extra}\n  ${body.split('\n')[0]}`);
     }
     if (native.length) {
       out('Recorded in project files:');

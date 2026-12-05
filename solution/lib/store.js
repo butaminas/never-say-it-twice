@@ -15,6 +15,7 @@ import path from 'node:path';
 import { serialize, parse } from './frontmatter.js';
 import { redact, redactDeep, findSecrets, guardSecrets, storeSecrets } from './secrets.js';
 import { localDate } from './render.js';
+import { teamFor, commit, syncLater, sanitize } from './team.js';
 
 export const FORMAT = 1;
 const BODY_MAX = 600;
@@ -41,6 +42,37 @@ function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
 
+// Run fn while holding a lock folder. A lock older than staleMs was left by a process that died.
+export function dirLock(lock, fn, { staleMs = 10000, tries = 100 } = {}) {
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  for (let i = 0; ; i++) {
+    try { fs.mkdirSync(lock); break; } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      try {
+        if (Date.now() - fs.statSync(lock).mtimeMs > staleMs) {
+          // Rename first: of two processes that saw the same stale lock, only one rename succeeds.
+          const grave = `${lock}.stale.${process.pid}.${crypto.randomBytes(3).toString('hex')}`;
+          try { fs.renameSync(lock, grave); fs.rmSync(grave, { recursive: true, force: true }); } catch { /* the other one won */ }
+          continue;
+        }
+      } catch { continue; }
+      if (i > tries) throw new Error('store is locked');
+      sleep(20);
+    }
+  }
+  try { return fn(); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
+}
+
+// Disk helpers for team mode (team.js): every write still passes the secret filter here.
+export function writeChecked(file, text, envValues = []) {
+  if (findSecrets(text, { envValues }).length) throw new SecretError('refused: the text looks like it holds a secret');
+  atomicWrite(file, text);
+}
+export function moveDir(from, to) {
+  try { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(from, to); return true; } catch { return false; }
+}
+export function removeDir(dir) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* gone */ } }
+
 export function newId(now = new Date()) {
   return localDate(now).replace(/-/g, '') + '-' + crypto.randomBytes(3).toString('hex');
 }
@@ -48,11 +80,13 @@ export function newId(now = new Date()) {
 export class Store {
   // envValues: what the store itself must never hold (strict). guardValues: what may not go into the
   // project's instruction files (stock words like `postgres` allowed there).
-  constructor({ data, project, envValues = [], guardValues = envValues }) {
+  // memDir: where the memory files are (the team clone's memories/ for the team half, see openStore).
+  constructor({ data, project, envValues = [], guardValues = envValues, memDir = null }) {
     this.data = data;
     this.project = project;
     this.dir = path.join(data, 'projects', project.key);
-    this.memDir = path.join(this.dir, 'memories');
+    this.memDir = memDir || path.join(this.dir, 'memories');
+    this.team = null; // { store, dir, name, push: 'later' | 'none' } in team mode, for a shared project
     this.envValues = envValues;
     this.guardValues = guardValues;
     // A store written by a newer version of the plugin is left alone: every write becomes a no-op.
@@ -80,24 +114,8 @@ export class Store {
 
   // --- locking ---------------------------------------------------------------------------------
   withLock(fn) {
-    const lock = path.join(this.dir, '.lock');
     fs.mkdirSync(this.dir, { recursive: true });
-    for (let i = 0; ; i++) {
-      try { fs.mkdirSync(lock); break; } catch (e) {
-        if (e.code !== 'EEXIST') throw e;
-        try {
-          if (Date.now() - fs.statSync(lock).mtimeMs > 10000) {
-            // Rename first: of two processes that saw the same stale lock, only one rename succeeds.
-            const grave = `${lock}.stale.${process.pid}.${crypto.randomBytes(3).toString('hex')}`;
-            try { fs.renameSync(lock, grave); fs.rmSync(grave, { recursive: true, force: true }); } catch { /* the other one won */ }
-            continue;
-          }
-        } catch { continue; }
-        if (i > 100) throw new Error('store is locked');
-        sleep(20);
-      }
-    }
-    try { return fn(); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
+    return dirLock(path.join(this.dir, '.lock'), fn);
   }
 
   // --- project ---------------------------------------------------------------------------------
@@ -119,6 +137,11 @@ export class Store {
   }
 
   write(meta, body = '') {
+    if (this.team && meta.audience === 'team') {
+      const r = this.team.store.write({ ...meta, repo: this.team.name }, body);
+      this.teamChanged(`add ${r.meta.kind} ${r.meta.id}`);
+      return { ...r, team: true };
+    }
     const now = new Date();
     const full = this.cleanMeta({
       format: FORMAT,
@@ -137,14 +160,28 @@ export class Store {
     });
   }
 
+  // A teammate's memory for this project, or null.
+  teamRead(id) {
+    if (!this.team) return null;
+    const m = this.team.store.read(id);
+    return m && m.meta.repo === this.team.name ? sanitize(m) : null;
+  }
+
   read(id) {
     try {
       const { meta, body } = parse(fs.readFileSync(this.memoryFile(id), 'utf8'));
       return { meta, body };
-    } catch { return null; }
+    } catch { return this.teamRead(id); }
   }
 
   list({ status = 'active', kind = null } = {}) {
+    const own = this.listOwn({ status, kind });
+    if (!this.team) return own;
+    const shared = this.team.store.listOwn({ status, kind }).filter((m) => m.meta.repo === this.team.name).map(sanitize);
+    return own.concat(shared).sort((a, b) => (a.meta.id < b.meta.id ? -1 : 1));
+  }
+
+  listOwn({ status = 'active', kind = null } = {}) {
     let names;
     try { names = fs.readdirSync(this.memDir).filter((f) => f.endsWith('.md')); } catch { return []; }
     const out = [];
@@ -160,6 +197,11 @@ export class Store {
   }
 
   update(id, patch) {
+    if (this.team && !fs.existsSync(this.memoryFile(id)) && this.teamRead(id)) {
+      const r = this.team.store.update(id, patch);
+      this.teamChanged(`${patch.status === 'ended' ? 'end' : 'update'} ${r.meta.kind} ${id}`);
+      return { ...r, team: true };
+    }
     return this.withLock(() => {
       const cur = this.read(id);
       if (!cur) throw new Error(`no memory ${id}`);
@@ -175,6 +217,20 @@ export class Store {
 
   end(id, { by, why }) {
     return this.update(id, { status: 'ended', ended_at: new Date().toISOString(), ended_by: by || null, ended_why: why || null });
+  }
+
+  // A personal memory taken out (it moved to the team).
+  remove(id) {
+    if (this.readOnly) return;
+    this.withLock(() => fs.rmSync(this.memoryFile(id), { force: true }));
+  }
+
+  // Commit a change to the team clone; push it in the background unless the caller pushes itself.
+  teamChanged(what) {
+    const r = commit(this.team.dir, `never-say-it-twice: ${what}`, { envValues: this.envValues });
+    this.team.lastCommit = r;
+    if (!r.error && !r.nothing && this.team.push === 'later') syncLater(this.team.dir);
+    return r;
   }
 
   // --- small state -----------------------------------------------------------------------------
@@ -281,8 +337,14 @@ export function sweepLines(file, envValues, keep = null) {
   return { removed, text: removed ? out : text };
 }
 
-export function openStore(project, { env = process.env } = {}) {
-  return new Store({ data: dataRoot(env), project, envValues: storeSecrets(project.root), guardValues: guardSecrets(project.root) });
+export function openStore(project, { env = process.env, push = 'later' } = {}) {
+  const data = dataRoot(env);
+  const envValues = storeSecrets(project.root), guardValues = guardSecrets(project.root);
+  const store = new Store({ data, project, envValues, guardValues });
+  // Team mode, for a project listed in the team repo: a second store over the clone's memories/.
+  const t = teamFor(project, data, env);
+  if (t) store.team = { ...t, push, store: new Store({ data, project, envValues, guardValues, memDir: path.join(t.dir, 'memories') }) };
+  return store;
 }
 
 // Lines for Claude Code's CLAUDE_ENV_FILE, so the nsit command finds this store from the Bash tool.

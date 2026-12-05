@@ -189,5 +189,5 @@ export function checkBash({ command, envValues, data }) {
 }
 
 // nsit commands Claude runs to record: approved without a prompt (no pipes, redirects or substitutions).
-export const NSIT_SAFE = /^\s*nsit\s+(?:place|remember|end|list|status|help)\b[^;&|`$<>\n]*$/;
+export const NSIT_SAFE = /^\s*nsit\s+(?:place|remember|end|list|status|help|move|team)\b[^;&|`$<>\n]*$/;
 
