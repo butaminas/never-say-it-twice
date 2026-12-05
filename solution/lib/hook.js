@@ -6,12 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { identify } from './project.js';
 import { openStore, writeEnvFile, dataRoot, readIdentity, writeIdentity, shortHash } from './store.js';
 import { knowledgeFiles, syncKnowledge } from './sweep.js';
+import { scopedFor, scopedText } from './scoped.js';
 import { cue, statements, touches, WHY } from './text.js';
 import { provenanceLines, rel as relPath, classify } from './native.js';
 import { checkWrite, checkBash, isAutoMemory, NSIT_SAFE, WRITES_KNOWLEDGE } from './guards.js';
 import { bashWrites } from './rules.js';
 import { staleLines, removalLine, noteFailure, noteEdit, noteSuccess, LESSON_LINE } from './learn.js';
-import { refresh, checkHoldWrite, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping, checkBlock, blockBookkeeping, asksUnblock, UNBLOCK_LINE } from './enforce.js';
+import { refresh, checkHoldWrite, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping, checkBlock, blockBookkeeping, asksUnblock, UNBLOCK_LINE, contextOut } from './enforce.js';
 
 const P = 'never-say-it-twice: ';
 const CUE_LINE = `${P}part of this message may be meant to outlast the current task (a decision, convention, hold, deadline or correction). If so, record it once with the never-say-it-twice:remember skill, with who said it, the date and the reason. If it only concerns this task, record nothing.`;
@@ -159,6 +160,13 @@ const handlers = {
       for (const r of [checkMoment({ rules, root, command, session, turnKey }), checkTaskTrigger({ rules, root, command, session })]) {
         if (r) { remember(r.keys); return r.out; }
       }
+      try {
+        const due = scopedFor(command, { root, cwd: ctx.cwd, told: session.scoped || [] });
+        if (due.length) {
+          if (input.session_id && !store.readOnly) store.updateSession(input.session_id, (cur) => { cur.scoped = [...new Set([...(cur.scoped || []), ...due.map((r) => r.file)])]; });
+          return contextOut('PreToolUse', scopedText(due));
+        }
+      } catch { /* optional */ }
       return null;
     }
     if (!['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool)) return null;
