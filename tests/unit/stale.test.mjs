@@ -73,3 +73,14 @@ test('instruction files and rule frontmatter', () => {
   assert.equal(isAlwaysLoaded(d, 'CLAUDE.md'), true);
   assert.equal(isAlwaysLoaded(d, 'server/api/CLAUDE.md'), false);
 });
+
+test('a removal notice in output, and the instruction lines that recommend the command', async () => {
+  const { removalNotice, linesRecommending } = await import('../../solution/lib/stale.js');
+  assert.equal(removalNotice('npm run dev has been removed. Use npm run serve instead.\n'), 'npm run dev has been removed. Use npm run serve instead.');
+  assert.equal(removalNotice('Server listening on 3000\n'), null);
+  const { d } = stageFixture();
+  const hits = linesRecommending(d, 'npm run dev');
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].file, 'CLAUDE.md');
+  assert.equal(linesRecommending(d, 'npm run serve').length, 0);
+});

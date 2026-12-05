@@ -131,3 +131,38 @@ export function describe(f) {
   if (ren.length) s += '; ' + ren.join(', ');
   return s + '.';
 }
+
+// --- at run time: a command's own output says it is gone ----------------------------------------
+
+const NOTICE = /\b(has been removed|was removed|is removed|no longer (exists|available|supported|works)|is deprecated|has been deprecated|has been renamed|was renamed|has moved|use [`'"]?[^\n`'"]{1,60}[`'"]? instead)\b/i;
+
+// The notice line in a command's output, if the output says the command was removed or replaced.
+export function removalNotice(output) {
+  for (const line of String(output || '').split('\n').slice(0, 40)) {
+    if (NOTICE.test(line) && line.length < 300) return line.trim();
+  }
+  return null;
+}
+
+// Instruction lines that tell Claude to run this command (by script name or the same words).
+export function linesRecommending(root, commandLine) {
+  const want = new Set();
+  for (const c of commands(commandLine)) {
+    const name = scriptName(c.argv);
+    want.add(name ? 'script:' + name : 'cmd:' + c.argv.slice(0, 3).join(' '));
+  }
+  const hits = [];
+  for (const file of instructionFiles(root)) {
+    readSafe(path.join(root, file)).split('\n').forEach((text, i) => {
+      if (REMOVED_WORDS.test(text)) return;
+      for (const code of text.matchAll(/`([^`]+)`/g)) {
+        for (const c of commands(code[1])) {
+          const name = scriptName(c.argv);
+          const key = name ? 'script:' + name : 'cmd:' + c.argv.slice(0, 3).join(' ');
+          if (want.has(key)) { hits.push({ file, line: i + 1, text }); return; }
+        }
+      }
+    });
+  }
+  return hits;
+}
