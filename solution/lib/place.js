@@ -69,14 +69,30 @@ export function resolveWhere(where, root, text) {
   }
   const w = String(where).trim().replace(/^\.\//, '');
   if (/^(?:all|project|everywhere|\.|\/)$/i.test(w)) return { all: true };
-  const base = w.replace(/\/\*\*.*$|\/\*.*$/, '').replace(/\/+$/, '');
+  const given = w.replace(/\/\*\*.*$|\/\*.*$/, '').replace(/\/+$/, '');
+  const base = onDisk(root, given);
   const isGlob = /[*?{[]/.test(w);
   let full;
-  try { full = fs.statSync(path.join(root, base)); } catch { full = null; }
-  if (!full || !full.isDirectory()) {
-    throw new Refusal(2, `nsit place: --where '${w}' is not a folder in this project. Top-level folders here: ${folderList(root)}. Pass a folder (ui), a glob (ui/**/*.js) or all.`);
+  try { full = base && fs.statSync(path.join(root, base)); } catch { full = null; }
+  if (!full || (!full.isDirectory() && (isGlob || !full.isFile()))) {
+    throw new Refusal(2, `nsit place: --where '${w}' is not a folder in this project. Top-level folders here: ${folderList(root)}. Pass a folder (ui), a file, a glob (ui/**/*.js) or all.`);
   }
-  return { all: false, glob: isGlob ? w : `${base}/**`, dir: base };
+  if (full.isFile()) return { all: false, glob: base, dir: path.posix.dirname(base) === '.' ? base : path.posix.dirname(base) };
+  return { all: false, glob: isGlob ? base + w.slice(given.length) : `${base}/**`, dir: base };
+}
+
+// The path as it is spelled on disk (UI → ui on a case-insensitive disk), or null if it isn't there:
+// a paths: glob is matched case-sensitively, so it must use the real name.
+function onDisk(root, rel) {
+  const out = [];
+  for (const seg of rel.split('/').filter((x) => x && x !== '.')) {
+    let names;
+    try { names = fs.readdirSync(path.join(root, ...out)); } catch { return null; }
+    const name = names.find((n) => n === seg) || names.find((n) => n.toLowerCase() === seg.toLowerCase());
+    if (!name) return null;
+    out.push(name);
+  }
+  return out.join('/');
 }
 
 // --- finding a line to replace ----------------------------------------------------------------------
@@ -165,7 +181,7 @@ export function place(opt, { root, envValues = [], now = new Date() }) {
   else { ({ file: target, isNew } = ruleFileFor(root, where.glob)); glob = where.glob; }
   if (!isNew && !fs.existsSync(path.join(root, target))) isNew = true;
 
-  const loaded = where.all ? 'loaded in every session' : `loads only when files under ${where.dir}/ are read`;
+  const loaded = where.all ? 'loaded in every session' : where.glob === `${where.dir}/**` ? `loads only when files under ${where.dir}/ are read` : `loads only when files matching ${where.glob} are read`;
   const out = [`Target: ${target}${isNew ? ' (new' + (glob ? '; ' : ', ') + loaded + ')' : ` (${loaded})`}`];
   const same = findSameTopic(root, target, opt.text, kind);
 

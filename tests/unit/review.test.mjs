@@ -256,3 +256,17 @@ test('M8: a CRLF CLAUDE.md: the plugin\'s own line is replaced in place, a scope
   fs.writeFileSync(path.join(root, '.claude/rules/ui.md'), '---\r\npaths:\r\n  - "ui/**"\r\n---\r\n- No axios.\r\n');
   assert.equal(classify('.claude/rules/ui.md', read(path.join(root, '.claude/rules/ui.md'))), 'scoped');
 });
+
+test('M6: --where uses the folder name as it is on disk; a file is accepted', () => {
+  const root = project();
+  const s = session(root);
+  s.prompt('x');
+  const r = s.nsit('place', '--kind', 'decision', '--text', 'No new axios calls', '--who', 'me', '--why', 'none', '--where', process.platform === 'linux' ? 'ui' : 'UI');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /"ui\/\*\*"/);
+  assert.doesNotMatch(r.stdout, /UI\//);
+  const f = s.nsit('place', '--kind', 'decision', '--text', 'Keep the routing table sorted', '--who', 'me', '--why', 'none', '--where', 'server/app.js');
+  assert.equal(f.status, 0, f.stdout + f.stderr);
+  assert.match(f.stdout, /"server\/app\.js"/);
+  assert.match(f.stdout, /files matching server\/app\.js/);
+});
