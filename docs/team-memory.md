@@ -8,6 +8,12 @@ Status: **design agreed, not built.** The user's decisions below override the re
 - **Blocks are shared** (overrides the report's recommendation in 3.8 and open question 3). Reason, in the user's words: "no one reads notices", people rush and work on several features at once. A block earned on any teammate's machine applies to the whole team, and **anyone on the team can remove a block** that is no longer relevant. See "Shared blocks" below.
 - **Team mode is opt-in by configuration** (open question 2). The plugin never guesses that there is a team; it stays solo until someone enables team mode for that machine and gives the repo URL. Once enabled, memories marked `team` are shared without asking each time, with the one-line notice; personal and one-day remarks stay local.
 
+### Accepted trade-offs (decided 2026-12-05)
+
+- **No review step:** accepted. More fine-grained configuration (for example a review mode, or who may add blocks) is a later extension, only if there is time.
+- **One more repo per team:** accepted for the value it gives.
+- **Git as the transport:** accepted. It is the one sync tool already set up on every developer's machine.
+
 ### Shared blocks (decided 2026-12-05)
 
 Replaces the "Blocks (job 6)" part of 3.8.
