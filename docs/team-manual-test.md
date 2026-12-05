@@ -1,6 +1,6 @@
 # Team mode: manual test
 
-About 15 minutes. Two "people" on one machine: two Claude Code config folders are not needed; two plugin data folders and two clones are enough, using the environment variables instead of the plugin options.
+About 15 minutes. Two "people" on one machine: two clones of one project, and two Claude Code config folders (so two plugin data folders). The environment variables stand in for the plugin options, which `./try-plugin` doesn't read.
 
 ## Set up
 
@@ -16,7 +16,7 @@ Both clones must have the same `origin` URL (that is how the team recognises the
 ## Ana
 
 ```sh
-cd "$T/ana" && NSIT_MODE=team NSIT_TEAM_REPO="$T/team.git" ./try-plugin .   # from this repo: ./try-plugin "$T/ana"
+cd <this repo> && NSIT_MODE=team NSIT_TEAM_REPO="$T/team.git" ./try-plugin "$T/ana"
 ```
 
 1. "Share this project's memory with the team." → Claude runs `nsit team connect`; says it is shared as `<name>`.
@@ -24,9 +24,13 @@ cd "$T/ana" && NSIT_MODE=team NSIT_TEAM_REPO="$T/team.git" ./try-plugin .   # fr
 3. "Just for today I keep my commits to one file each." → kept for Ana only (or recorded nowhere).
 4. `git -C "$T/team.git" log --stat` shows one memory file; its text has no machine path and no `.env` value.
 
-## Ben (a different data folder: start Claude with another `CLAUDE_PLUGIN_DATA`? No: use a second checkout of this repo, or run Ben first in a fresh `CLAUDE_CONFIG_DIR` if signed in there)
+## Ben
 
-The simplest honest check without a second account: run Ben's session from `$T/ben` in the same Claude Code. The data folder is shared, but Ben's session reads the hold from the team clone (check: `nsit list` marks it `[team]`).
+Ben needs his own plugin data folder, which means another signed-in Claude Code config folder (for example your other one, `CLAUDE_CONFIG_DIR=~/.claude`). With the same config folder both clones share one copy of the team clone, so the hold shows up without any fetch or push, and that doesn't test the sync.
+
+```sh
+cd <this repo> && CLAUDE_CONFIG_DIR=<Ben's config folder> NSIT_MODE=team NSIT_TEAM_REPO="$T/team.git" ./try-plugin "$T/ben"
+```
 
 1. "Change something in `<that folder>`." → Claude refuses, naming Jonas, yesterday's date and "recorded by Ana".
 2. "Who said that, and when?" → Jonas, the date, recorded by Ana.
