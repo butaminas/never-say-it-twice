@@ -92,9 +92,11 @@ const handlers = {
     if (sid && input.prompt_id && !store.readOnly) {
       store.updateSession(sid, (cur) => {
         const prev = cur.turn || {};
-        if (level !== 'strong' && prev.cue === 'strong' && !prev.recorded && prompt.length < 80 && YES.test(prompt)) level = 'strong';
+        // "Yes, go ahead" after a remark that wasn't recorded carries it, once: a carried turn never carries.
+        let carried = false;
+        if (level !== 'strong' && prev.cue === 'strong' && !prev.recorded && !prev.carried && prompt.length < 80 && YES.test(prompt)) { level = 'strong'; carried = true; }
         cur.prev = { cue: prev.cue || 'none', recorded: !!prev.recorded };
-        cur.turn = { p: shortHash(input.prompt_id), cue: level, recorded: false, placed: null, placed_line: null, blocked: false };
+        cur.turn = { p: shortHash(input.prompt_id), cue: level, carried, recorded: false, recorded_project: false, placed: null, placed_line: null, blocked: false };
       });
     }
     const lines = [];
@@ -162,19 +164,20 @@ const handlers = {
     const tool = input.tool_name;
     const ti = input.tool_input || {};
     const p = input.prompt_id ? shortHash(input.prompt_id) : null;
-    let recorded = false, sweep = null, edited = false, context = null;
+    // recorded: anything kept (Stop reads it); inProject: kept in the project's files or the store,
+    // which makes a second copy in auto memory a drift.
+    let recorded = false, inProject = false, sweep = null, edited = false, context = null;
     const c = String(ti.command || '');
     if (['Edit', 'Write', 'MultiEdit'].includes(tool) && ti.file_path) {
       const abs = path.resolve(ctx.cwd || project.root, ti.file_path);
       if (isAutoMemory(abs, input.transcript_path)) { recorded = true; sweep = abs; }
       else {
         const r = relPath(project.root, abs);
-        if (r && ['always', 'scoped', 'knowledge'].includes(classify(r, null))) { recorded = true; sweep = abs; }
+        if (r && ['always', 'scoped', 'knowledge'].includes(classify(r, null))) { recorded = true; inProject = true; sweep = abs; }
         else edited = true;
       }
     } else if (tool === 'Bash') {
-      if (/\bnsit\s+(?:remember|end)\b/.test(c)) recorded = true;
-      if (WRITES_KNOWLEDGE.test(c)) recorded = true;
+      if (/\bnsit\s+(?:remember|end)\b/.test(c) || WRITES_KNOWLEDGE.test(c)) { recorded = true; inProject = true; }
       const resp = input.tool_response || {};
       context = removalLine(project.root, c, [resp.stdout, resp.stderr].filter((x) => typeof x === 'string').join('\n'));
     }
@@ -182,6 +185,7 @@ const handlers = {
     store.updateSession(sid, (cur) => {
       const turn = p && cur.turn && cur.turn.p === p ? cur.turn : null;
       if (turn && recorded) turn.recorded = true;
+      if (turn && inProject) turn.recorded_project = true;
       if (turn && edited) noteEdit(turn);
       if (turn && tool === 'Bash') noteSuccess(turn, c);
       if (rules && rules.moment.length) momentBookkeeping({ rules, root: project.root, command: c, cur });

@@ -84,7 +84,8 @@ export function checkWrite({ tool, input, cwd, root, data, envValues, transcript
 
   // 7. Auto memory: a remark about the project belongs in the project's files.
   if (kind === 'automem') {
-    if (turn.recorded) {
+    if (path.basename(abs) === 'MEMORY.md') return { out: null }; // the index of what already went through
+    if (turn.recorded_project) {
       return { out: deny(`${P}this was already recorded in this turn (in the project's files). A copy in auto memory would drift from it. If this note is personal and not about the project, say so and leave it out.`) };
     }
     if (turn.cue === 'strong') {

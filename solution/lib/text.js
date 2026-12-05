@@ -41,7 +41,9 @@ export function sentences(prompt) {
   return String(prompt).split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
 }
 
-const isQuestion = (s) => /\?\s*$/.test(s);
+// A question, also one without its "?": "Explain why we never use axios." asks; it records nothing.
+const ASKS = /^\s*(?:why|how come|who (?:decided|said|agreed)|what(?:'s| is| was| did| do| does| are)\b|(?:do|did|does|have|are|is) (?:we|you|they|i)\b|(?:can|could|would) you (?:explain|tell|remind|show|check)|explain (?:why|how|what)|tell me (?:why|what|how|who)|remind me\b|show me\b)/i;
+const isQuestion = (s) => /\?\s*$/.test(s) || ASKS.test(s);
 
 // 'strong' | 'soft' | 'none'. Questions record nothing; a bare "don't" (a task instruction) matches
 // nothing; a prohibition only counts with a limit ("until", "for today") or as a soft cue.
