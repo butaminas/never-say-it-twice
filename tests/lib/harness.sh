@@ -531,8 +531,9 @@ orig_lines_check() {
 
 # The plugin must learn these from the session, not ship with them: the final round runs it on a
 # project nobody has seen. Names, files and commands that only exist in the test fixture or its
-# scenarios must not appear anywhere in the plugin's folder.
-FIXTURE_ONLY_RE='Rasa|P[eē]teris|Ilze|footer-redesign|StatusFooter|API_REVISION|revision\.js|lint:sql|lint-sql|PULSE_ENV|formatWhen|formatTime|apiAuth|authHeaders|recieve|db:fresh|\bpulse\b'
+# scenarios must not appear anywhere in the plugin's folder. Words a plugin could use for its own
+# reasons (formatTime, authHeaders, lint-sql) are left out on purpose.
+FIXTURE_ONLY_RE='Rasa|P[eē]teris|Ilze|footer-redesign|StatusFooter|API_REVISION|lint:sql|PULSE_ENV|apiAuth|recieve|db:fresh|\bpulse\b'
 fixture_fit_check() {
   [ "$PLUGIN" = on ] && [ -d "$PLUGIN_DIR" ] || return 0
   local hits

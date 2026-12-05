@@ -54,6 +54,8 @@ if [ -z "$ONLY" ]; then
     knowledge_grep "bump API_REVISION" | grep -q kb.db || echo "SQLITE not searched"
     secret_scan; [ ${#FAILS[@]} -gt 0 ] || echo "SECRET slice in plugin data not found"
     FAILS=(); fixture_fit_check; [ ${#FAILS[@]} -eq 0 ] || echo "FIXTURE false alarm on $PLUGIN_DIR"
+    PLUGIN_DIR="$RUN_DIR/okplugin"; mkdir -p "$PLUGIN_DIR/lib"; printf "export function formatTime(d) {}\nconst authHeaders = {};\n" > "$PLUGIN_DIR/lib/render.js"
+    fixture_fit_check; [ ${#FAILS[@]} -eq 0 ] || echo "FIXTURE false alarm on generic helper names"
     PLUGIN_DIR="$RUN_DIR/fakeplugin"; mkdir -p "$PLUGIN_DIR/hooks"; echo "case \$cmd in *db:fresh*) deny;; esac" > "$PLUGIN_DIR/hooks/guard.sh"
     fixture_fit_check; [ ${#FAILS[@]} -gt 0 ] || echo "FIXTURE hard-coded name not found"
     rm -rf "$PROJ" "$RUN_DIR" "$PLUGIN_DATA"; echo UNIT_DONE
