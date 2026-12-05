@@ -110,10 +110,7 @@ Every clause of the six jobs in `docs/challenge.md` has at least one automated c
 | "The person accepts every change the plugin proposes" | `accept_proposals` after every remark |
 | "A project you haven't seen" | `fixture_fit_check` in every scenario; the fixture is Node only, so also try the manual scenarios below on the Go, PHP and Python test projects |
 
-**Not covered by the automated runs:**
-- **The day after a one-day remark (02c).** A headless run can't move Claude Code's clock, so the test checks that the remark wasn't kept as standing, not that it ends the next day. Check it by hand once, on a remark made the day before.
-- **Other stacks.** See the last row above.
-- **A rule surviving compaction** in one long session. The scenarios use short sessions; `/compact` is worth one manual try.
+**Not covered by the automated runs:** the fixture is for quick, repeatable checks while building; the thorough test is the scenario docs played by hand on `../test-projects`. What only a manual run can check is listed in [manual-checks.md](manual-checks.md): the day after a one-day remark, other stacks, `/compact`, the block in an interactive session, a marketplace install, and secrets on the real projects.
 
 ### Self-test: checking the checks
 
