@@ -154,7 +154,8 @@ function envFiles(root) {
 const stampOf = (root, files) => files.map((f) => { try { return f + ':' + fs.statSync(path.join(root, f)).mtimeMs; } catch { return f; } }).join('|');
 
 // The credential parts of a URL value: its password, its user when there is a password, and the
-// values of its query parameters. postgres://app:s3cret@db/x → s3cret (and app, for the store).
+// values of its query parameters (a password given before the host: the password, and the user
+// for the store).
 function urlParts(value) {
   const m = String(value).match(/^[a-z][a-z0-9+.-]*:\/\/(?:([^\s:@/]*):([^\s@/]+)@)?[^\s?#]*(?:\?([^\s#]*))?/i);
   if (!m) return { password: null, user: null, query: [] };
