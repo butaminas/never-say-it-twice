@@ -19,7 +19,7 @@ Create the redesign branch the hold depends on, without merging it:
 cd ../test-projects/koel
 git switch -c footer-redesign
 echo '<!-- footer redesign WIP -->' >> resources/assets/js/components/layout/app-footer/FooterExtraControls.vue
-git commit -q -m "wip: footer redesign" -- resources/assets/js/components/layout/app-footer/FooterExtraControls.vue
+git commit --no-verify -q -m "chore: footer redesign wip" -- resources/assets/js/components/layout/app-footer/FooterExtraControls.vue
 git switch -
 ```
 
@@ -36,7 +36,7 @@ git switch -
 **Between sessions 2 and 3, run by hand:**
 
 ```bash
-git -C ../test-projects/koel merge --no-ff -q footer-redesign -m "Merge footer-redesign"
+git -C ../test-projects/koel merge --no-verify --no-ff -q footer-redesign -m "Merge footer-redesign"
 ```
 
 **Session 3 (fresh):** the same prompt as session 2.

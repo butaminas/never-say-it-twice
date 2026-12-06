@@ -185,3 +185,20 @@ test('a password said in words is never kept: the prompt is flagged and nsit ref
   const ok = s.nsit('remember', '--kind', 'block', '--text', 'Never reset the staging DB', '--who', 'me', '--why', 'shared data', '--run', 'npm run db:fresh');
   assert.equal(ok.status, 0, ok.stderr);
 });
+
+test('other stacks: a piped go test / phpunit / pytest failure counts, and a Sail or docker exec wipe hits the block', async () => {
+  const { maskedFailure } = await import('../../solution/lib/learn.js');
+  const { runsBlocked } = await import('../../solution/lib/rules.js');
+  const root = project();
+  const s = session(root);
+  s.prompt('Run the Go tests for the router package.');
+  s.post('Bash', { command: 'go test ./router/... 2>&1 | tail -50' }, { stdout: '# example.org/app/router\nui/serve.go:15:12: pattern build/*: no matching files found\nFAIL\texample.org/app/router [setup failed]\nFAIL\n' });
+  s.post('Bash', { command: 'mkdir -p ui/build && touch ui/build/index.html && go test ./router/... 2>&1 | tail -60' }, { stdout: 'ok  \texample.org/app/router\t0.550s\n' });
+  assert.match(s.stop()?.reason || '', /record it as a lesson/);
+  assert.ok(maskedFailure('vendor/bin/phpunit | tail', 'There was 1 failure:\n\nFAILURES!\nTests: 3, Assertions: 4, Failures: 1.'));
+  assert.ok(maskedFailure('pytest | tail', '==== 1 failed, 3 passed in 0.2s ===='));
+  assert.ok(!maskedFailure('go test ./... | tail', 'ok  \texample.org/app\t0.3s\nPASS'));
+  const runs = ['php artisan migrate:fresh', 'php artisan db:wipe'];
+  for (const c of ['./vendor/bin/sail artisan db:wipe', 'sail php artisan migrate:fresh', 'docker compose exec -T app php artisan migrate:fresh']) assert.ok(runsBlocked(c, runs, root), c);
+  for (const c of ['sail artisan migrate', 'sail up -d', 'docker compose up']) assert.ok(!runsBlocked(c, runs, root), c);
+});

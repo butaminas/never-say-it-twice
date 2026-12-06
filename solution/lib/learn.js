@@ -119,6 +119,12 @@ const FAILED = [
   /^(?:=+ )?.*\b[1-9]\d* (?:failed|failing)\b/m,           // pytest, mocha
   /^npm (?:ERR!|error) /m,
   /^\w*(?:Error|Exception)\b.*\n\s+at \S/m,                 // an uncaught error with its stack
+  /^(?:FAIL|---\s*FAIL:?)\s/m, /^FAIL$/m,                     // go test, jest's FAIL <file>
+  /^(?:FAILURES!|ERRORS!)$/m, /^\s*(?:FAIL|⨯|✗)\s+Tests\\/m,     // phpunit, pest
+  /^Traceback \(most recent call last\):/m,                // python
+  /^test result: FAILED\b/m, /^error(?:\[E\d+\])?: /m,        // cargo
+  /\b[1-9]\d* examples?, [1-9]\d* failures?\b/,            // rspec
+  /^make(?:\[\d+\])?: \*\*\* /m,                             // make
 ];
 export function maskedFailure(command, output) {
   return PIPED.test(String(command)) && FAILED.some((re) => re.test(String(output || '')));

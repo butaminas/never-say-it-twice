@@ -374,11 +374,34 @@ export function bashWrites(command, { root, cwd }) {
 const SETTING = /^(?:--[a-z][\w-]*=.*|--(?:no|inspect|experimental|trace|enable|disable|max|stack|unhandled|env-file)[\w-]*|-[uBOW]\w*)$/;
 const INTERPRETERS = new Set(['node', 'nodejs', 'python', 'python3', 'ruby', 'php', 'perl', 'deno', 'bun', 'tsx', 'ts-node']);
 
+// The command a container runner runs, which is what a rule is about: `sail artisan x` and
+// `docker compose exec app php artisan x` both run `php artisan x`. [] when it runs nothing we can name.
+const VALUED = new Set(['-u', '--user', '-w', '--workdir', '-e', '--env', '--env-file', '--index', '-f', '--file', '-p', '--project-name']);
+function container(a) {
+  if (a[0] === 'sail') {
+    if (a[1] === 'artisan' || a[1] === 'art') return ['php', 'artisan', ...a.slice(2)];
+    return ['php', 'composer', 'node', 'npm', 'npx', 'pnpm', 'yarn', 'bun', 'python', 'python3'].includes(a[1]) ? a.slice(1) : null;
+  }
+  let i;
+  if (a[0] === 'docker' && a[1] === 'exec') i = 2;
+  else if ((a[0] === 'docker' && a[1] === 'compose') || a[0] === 'docker-compose') {
+    i = a[0] === 'docker' ? 2 : 1;
+    while (i < a.length && a[i].startsWith('-')) i += VALUED.has(a[i]) ? 2 : 1;
+    if (a[i] !== 'exec' && a[i] !== 'run') return null;
+    i++;
+  } else return null;
+  while (i < a.length && a[i].startsWith('-')) i += VALUED.has(a[i]) ? 2 : 1;
+  const rest = a.slice(i + 1);
+  return rest.length ? rest.map((x, j) => (j === 0 ? path.basename(x) : x)) : [];
+}
+
 // argv of a command in a form two spellings of one command share: git's global options dropped
 // (git -C x commit → git commit), an interpreter's own options dropped (node --env-file=.env x.mjs
 // → node x.mjs), ./ dropped from paths, the program by its base name.
 export function canonical(argv) {
   const a = argv.map((x, i) => (i === 0 ? path.basename(x) : x.replace(/^\.\//, '')));
+  const inside = container(a);
+  if (inside) return inside.length ? canonical(inside) : a;
   if (INTERPRETERS.has(a[0])) {
     let i = 1;
     while (i < a.length && SETTING.test(a[i])) i++;
