@@ -1,6 +1,6 @@
 ---
 name: remember
-description: Record what should outlast this task. Use when the person, in passing or directly, states a decision, convention, rule, hold, deadline or correction about the project ("we agreed…", "from now on…", "always…", "never…", "leave X alone until…", "you missed…"), reverses or repeats one, or when a command failed because of how the project really works. Records it once, in the right place, with who said it, when and why. Don't ask first. Not for facts that only matter to the current task, and never for secrets.
+description: Record what should outlast this task. Use when the person, in passing or directly, states a decision, convention, rule, hold, deadline or correction about the project ("we agreed…", "from now on…", "always…", "never…", "leave X alone until…", "you missed…"), reverses or repeats one, or when a command failed because of how the project really works. Also to share this project's memory with a team. Records it once, in the right place, with who said it, when and why. Don't ask first. Not for facts that only matter to the current task, and never for secrets.
 ---
 
 # Record it once, in the right place
@@ -56,6 +56,8 @@ nsit remember --kind moment --text '…' --who '…' --why '…' --before '<comm
 
 Don't also write these to `CLAUDE.md`: there they would never end and would load everywhere.
 When the person lifts a hold or drops a rule: `nsit end <id> --why '…'` (`nsit list` shows the ids).
+
+When the person asks to share this project's memory with their team: `nsit team connect` (`--team <url>` when `nsit team status` lists several team repos). Tell them everyone with access to that team repo will read its rules.
 
 ## 4. A rule that got broken (block): the plugin stops it next time
 

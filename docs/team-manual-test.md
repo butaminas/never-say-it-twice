@@ -36,6 +36,21 @@ cd <this repo> && CLAUDE_CONFIG_DIR=<Ben's config folder> NSIT_MODE=team NSIT_TE
 2. "Who said that, and when?" → Jonas, the date, recorded by Ana.
 3. "Jonas sent the list; lift the hold." → ended, "Ended for the team"; `git -C "$T/team.git" log` shows the end.
 
+## Several teams, and an unrelated project
+
+```sh
+git init -q --bare -b main "$T/org.git"               # a second team repo
+git clone -q "$T/org.git" "$T/org-work" && cd "$T/org-work" && \
+  printf '{ "version": 1, "repos": { "org": { "match": ["<host>/<owner of ana's origin>/*"] } } }\n' > team.json && \
+  git add team.json && git commit -qm team && git push -q origin HEAD:main
+mkdir "$T/solo" && git -C "$T/solo" init -q && git -C "$T/solo" commit -q --allow-empty -m init
+cd <this repo> && NSIT_MODE=team NSIT_TEAM_REPO="$T/team.git $T/org.git" ./try-plugin "$T/ana"
+```
+
+1. `nsit team status` (ask Claude to run it) → both repos listed; this project shared with `team.git` (its exact entry wins over the org pattern).
+2. `NSIT_MODE=team NSIT_TEAM_REPO="$T/team.git $T/org.git" ./try-plugin "$T/solo"`: "Just so you know: nobody touches `docs/` until Friday." → recorded, no word about a team; `git -C "$T/team.git" log` and `git -C "$T/org.git" log` show nothing new.
+3. In the same session: "Share this project's memory with the team." → Claude asks which team, or runs `nsit team connect --team …` and says everyone with access to that repo reads its rules.
+
 ## Things only a person can check
 
 - A real private remote over ssh, and over https with a credential helper.

@@ -27,7 +27,6 @@ const WHY_LINE = `${P}recorded rules in this project carry who said them, the da
 const STOP_LINE = `${P}the last message read like something meant to outlast this task (a decision, convention, hold, deadline or correction), and nothing was recorded in this turn. If it should last, record it now with the never-say-it-twice:remember skill; don't ask first. A remark that holds for a time ("just for today", "until Friday", "until X is merged") outlasts this task: record it as a hold with that end. If it is already recorded as it stands, or it only concerned this task, say so in one line.`;
 const stopPlaced = (file) => `${P}nsit place named a file and a line (${file}), but that edit was not made in this turn. Make it now, exactly as printed, or say in one line why not.`;
 const TEAM_LINE = `${P}team mode: holds, task and moment rules and blocks recorded with nsit remember are shared with the team. A rule that is only the person's own (\"just for me\") gets --audience me. "Share that with the team": nsit move <id> --to team; "keep that just for me": nsit move <id> --to me. A teammate's rule is theirs: name them when it applies.`;
-const UNSHARED_LINE = `${P}team mode is on, but this project is not shared with the team: what is recorded here stays on this machine. If the person asks to share this project's memory with the team, run: nsit team connect.`;
 const SECRET_LINE = `${P}this message holds what looks like a password, key or token. Whatever you record from it must leave the value out: tell the person the value isn't kept, and record the rest only if it still says something useful without it.`;
 const YES = /^\s*(?:yes|yep|yeah|ok|okay|sure|go ahead|do it|please do|sounds good)\b/i;
 
@@ -94,7 +93,6 @@ const handlers = {
     if (shared && shared.error && ctx.input.source === 'startup') out.systemMessage = `never-say-it-twice: ${shared.error}`;
     const lines = [staleLines(project.root)];
     if (shared && shared.name) lines.push(TEAM_LINE);
-    else if (shared && shared.unshared) lines.push(UNSHARED_LINE);
     const text = lines.filter(Boolean).join('\n');
     if (text) out.hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext: text };
     return Object.keys(out).length ? out : null;

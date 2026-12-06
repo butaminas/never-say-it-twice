@@ -40,8 +40,18 @@ If no Node 22+ is found, the plugin stays out of the way and says so once a day 
 Off by default: until you turn it on, nothing leaves your machine. When on, the rules the plugin keeps (holds, task and moment rules, blocks) are shared with your team through a git repo you own, so a hold Ana records stops Ben's Claude too, with her name and the date.
 
 1. Make an empty git repo for the team's memory (private; everyone needs push access) and check that `git clone <url>` works without a prompt (ssh key or credential helper).
-2. `/plugin` → never-say-it-twice → Configure options: **Mode** `team`, **Team memory repo** its URL. (Or set `NSIT_MODE=team` and `NSIT_TEAM_REPO=<url>` in the environment Claude Code starts in.) Start a new session.
-3. In each project to share, once, by anyone on the team: ask Claude to share the project's memory with the team (it runs `nsit team connect`). Teammates' machines pick it up at their next session.
+2. `/plugin` → never-say-it-twice → Configure options: **Mode** `team`, **Team memory repos** its URL. (Or set `NSIT_MODE=team` and `NSIT_TEAM_REPO=<url>` in the environment Claude Code starts in.) Start a new session.
+3. Say which projects the team covers, in the team repo's `team.json`. Either ask Claude, in a project, to share its memory with the team (it runs `nsit team connect`, which adds that repo), or list them yourself:
+   ```json
+   { "version": 1, "repos": {
+       "shop": { "match": ["github.com/acme/shop"] },
+       "acme": { "match": ["github.com/acme/*"] } } }
+   ```
+   A match is a repo (`github.com/acme/shop`, or any git URL of it) or a pattern: `*` is one path part, `**` any number, and a pattern must name the host and owner (`github.com/acme/*`, not `github.com/*/*`). Teammates' machines pick changes up at their next session.
+
+**Several teams, unrelated projects.** Put several URLs in **Team memory repos**, separated by spaces, one per team (a client's team, your own team…). Each project uses the team whose `team.json` lists it, and an exact repo wins over a pattern. A project that no team lists works exactly as in solo mode: no team line in the session, and what you record stays on your machine. `nsit team connect --team <url>` says which team, when there are several.
+
+**Who reads what.** Everyone with access to a team repo reads every rule in it, for every project it lists, including people who can't open some of those projects' own repos. Git can't grant access to part of a repo, so the boundary is the team repo: make one team repo per group of people who see the same projects (for example one per client), not one for everything. Per-project access inside one team repo (for example rules encrypted to each project's readers) isn't built yet.
 
 Then:
 - **What is shared:** holds, task and moment rules and blocks, as `memories/<id>.md` in the team repo, with who said it, who recorded it, when and why. A personal or one-day remark ("just for me", "today I…") stays on your machine (`--audience me`). Lasting decisions, conventions and lessons still go to `CLAUDE.md` or `.claude/rules/`, which reach the team when you commit them.
@@ -52,7 +62,7 @@ Then:
 - **Dates:** a hold "until friday" ends when that day is over on the machine that checks it first, so across time zones it can end a few hours early for the others.
 - **Conflicts:** every memory is its own file, so two people never write the same file, except when they both change one rule. Then ended beats active, and a firm block beats a watched one.
 - **Offline:** the session starts from the last copy, and what you recorded is pushed at the next session start.
-- `nsit team status` shows the repo, whether this project is shared, the last sync and anything waiting to be pushed.
+- `nsit team status` shows the team repos, which one this project is shared with (if any), the last sync and anything waiting to be pushed.
 
 ## What it writes where
 
@@ -76,7 +86,7 @@ The plugin itself edits instruction and memory files (these, Claude's auto memor
 | `projects/<key>/state/` | A cache of the last branch-merge check per hold | While the hold is active |
 | `hot/<key>` | An empty marker: this project has an active hold (lets file reads skip Node otherwise) | While a hold is active |
 | `cache/`, `node-path` | Project identity cache; the Node path that worked | Until removed |
-| `teams/<id>/repo/` | Team mode only: a clone of the team repo (`team.json`: which project repos share it, by origin `host/owner/name`; `memories/`: the shared rules) | Until removed |
+| `teams/<id>/repo/` | Team mode only: a clone of the team repo (`team.json`: which project repos share it, by origin `host/owner/name` or a pattern; `memories/`: the shared rules); one per team repo | Until removed |
 
 Nothing stored holds a command's output, a file's contents or a `.env` value. Memories are plain Markdown with front matter; `nsit list --all` shows them, and you can read or delete them by hand.
 
@@ -86,11 +96,11 @@ Nothing stored holds a command's output, a file's contents or a `.env` value. Me
 
 **Solo (the default): none.** The hooks run `git` read-only on your local repository (`rev-parse`, `log`, `status`, `diff`, `merge-base`, `cherry`, `for-each-ref`), with a time limit and prompts off; they never fetch, pull or push. No model or web calls; the secret check runs locally.
 
-**Team mode (only when you turn it on):** `git clone`, `git fetch` and `git push` to the team repo URL you configured, and nowhere else:
-- at session start: clone (first time), fetch and merge, waiting at most about 3 seconds before carrying on from the last copy;
+**Team mode (only when you turn it on):** `git clone`, `git fetch` and `git push` to the team repo URLs you configured, and nowhere else:
+- at session start: clone each team repo (first time); fetch and merge the one this project belongs to, waiting at most about 3 seconds before carrying on from the last copy. The others are fetched at most every 10 minutes, to learn that a project was added to them. A fetch sends nothing about the project;
 - after a rule is recorded, ended or moved: commit in the clone and push (by `nsit` directly, or by a background process when a hook changed it).
 
-Every git call runs with prompts off (no terminal, no askpass, ssh in batch mode) and a time limit. Only `team.json` and `memories/` are committed, after a second secret scan of the added lines. A team repo URL that holds a password or token is refused, since it would be kept on disk.
+Every git call runs with prompts off (no terminal, no askpass, ssh in batch mode) and a time limit. Only `team.json` and `memories/` are committed, after a second secret scan of the added lines. A team repo URL that holds a password or token is left out with a warning, since it would be kept on disk.
 
 ## How it works
 

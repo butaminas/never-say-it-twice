@@ -39,10 +39,10 @@ const idOf = (stdout) => stdout.match(/\b(\d{8}-[0-9a-f]{6})\b/)[1];
 test('team: a hold recorded by one teammate stops the other, with who and when; a personal one stays local', () => {
   const t = setup();
   const a = session(t.ana, t.anaData, t.team);
-  assert.match(ctxOf(a.start()), /not shared with the team/);
+  assert.doesNotMatch(ctxOf(a.start()) || "", /team/i); // not listed: works as in solo mode
   const c = a.nsit('team', 'connect');
   assert.equal(c.status, 0, c.stderr);
-  assert.match(c.stdout, /shared with the team as "shop"/);
+  assert.match(c.stdout, /shared as "shop" with /);
 
   a.prompt('Jonas said yesterday: nobody changes the export code in server/api until he sends the list.');
   const r = a.nsit('remember', '--kind', 'hold', '--text', 'Nobody changes the export code in server/api', '--who', 'Jonas', '--when', 'yesterday', '--why', 'the export fields are under review', '--until', 'Jonas sends the approved list', '--paths', 'server/api/**');
