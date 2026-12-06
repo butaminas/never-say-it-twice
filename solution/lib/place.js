@@ -166,7 +166,7 @@ export function place(opt, { root, envValues = [], now = new Date() }) {
   const said = [opt.text, opt.who, opt.why, opt.where].filter((x) => typeof x === 'string').join('\n');
   if (findSecrets(said, { envValues }).length) {
     const names = envNamesIn(said, envValues);
-    throw new Refusal(3, `nsit place: the text holds what looks like a secret (${names.length ? `the value of ${names.join(', ')} from .env` : 'a key, token or .env value'}). Run it again without that value; name the variable instead.`);
+    throw new Refusal(3, `nsit place: the text holds what looks like a secret (${names.length ? `the value of ${names.join(', ')} from .env` : 'a password, key or token'}). Memories never hold a secret. Tell the person that value can't be kept. If the rule still says something useful without it, run this again with the value left out (name it instead, e.g. \"the staging DB password\"); if it doesn't, record nothing. Either way, say in one line what was saved and what wasn't.`);
   }
   if (!opt['as-is']) {
     const t = matched(TEMP, opt.text);

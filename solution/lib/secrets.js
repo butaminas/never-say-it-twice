@@ -106,6 +106,26 @@ export function strongValue(v, key = '') {
 // Stock development defaults (DB_PASSWORD=postgres): ordinary words in any project, never tracked.
 const STOCK = new Set(['postgres', 'postgresql', 'mysql', 'mariadb', 'mongodb', 'redis', 'sqlite', 'root', 'admin', 'administrator', 'password', 'secret', 'changeme', 'localhost', 'database', 'homestead', 'laravel', 'sail', 'guest', 'testing', 'example', 'development', 'production', 'staging', 'docker', 'default']);
 
+// A secret given in words: "the staging DB password is bluefish43", "PIN: 4821", "the API key for
+// prod is `abc…`". The value must look like one (a digit, mixed case, or quoted), so "the password is
+// required" or "the token is in the vault" are not secrets.
+const SAID = /\b(pass(?:word|wd|phrase|code)?|pwd|pin|token|secret|(?:api|access|secret|private|licen[cs]e|deploy)[ _-]?key|credentials?|otp)\b((?:\s+(?:for|of|on|to|in|at)\s+(?:the\s+)?[\w.-]+(?:\s+[\w.-]+)?)?\s*(?:is|was|are|=|:|reads|equals|-)\s*(?:now\s+|still\s+|just\s+|always\s+)?)(["'`]?)([^\s"'`,;()]{3,})\3/gi;
+const NOT_VALUE = /^(?:the|a|an|in|on|at|of|for|to|not|no|set|unset|empty|missing|wrong|expired|invalid|valid|required|optional|stored|kept|saved|needed|there|here|same|different|correct|changed|rotated|secret|private|public|ok|fine)$/i;
+function saidSecrets(s, spans) {
+  for (const m of s.matchAll(SAID)) {
+    const v = m[4].replace(/[.!?]+$/, '');
+    if (v.length < 3 || NOT_VALUE.test(v) || /^(?:\$|<|\{|process\.env|env\()/.test(v)) continue;
+    if (/^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/.test(v) || /^\.env(?:\.\w+)?$/.test(v)) continue; // a variable's name (API_TOKEN), the file: not its value
+    if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+(?:\(\))?$/.test(v) || /^[A-Za-z_$][\w$]*\(/.test(v)) continue; // config.apiKey, getToken(): code, not a value
+    const quoted = !!m[3];
+    const looks = /[0-9]/.test(v) || (/[A-Z]/.test(v) && /[a-z]/.test(v)) || /[^A-Za-z0-9]/.test(v);
+    if (!quoted && !looks) continue;
+    if (/^pin$/i.test(m[1]) && !/^\d{4,}$/.test(v) && !quoted) continue;
+    const at = s.indexOf(v, m.index + m[1].length);
+    spans.push([at, at + v.length, 'said']);
+  }
+}
+
 function credentialLike(v) {
   if (/^(true|false|null|none|required|optional|enabled|disabled|undefined)$/i.test(v)) return false;
   if (/^(process\.env|env\(|\$\{?|<|\[)/.test(v)) return false; // a reference, not a value
@@ -318,6 +338,7 @@ export function findSecrets(text, { envValues = [], scope = 'knowledge', envOnly
   }
   if (envOnly) return mergeSpans(spans);
   if (on('shape')) for (const re of SHAPES) for (const m of s.matchAll(re)) spans.push([m.index, m.index + m[0].length, 'shape']);
+  if (on('said')) saidSecrets(s, spans);
   KEEP_PREFIX.forEach((re, n) => {
     const kind = n === 2 ? 'assignment' : 'shape'; // a URL password or an Authorization header is a shape
     if (!on(kind)) return;

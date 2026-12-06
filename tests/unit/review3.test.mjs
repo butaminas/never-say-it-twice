@@ -172,3 +172,16 @@ test('correcting a stale line in CLAUDE.md does not count as recording the remar
   s.post('Edit', { file_path: path.join(root, 'CLAUDE.md'), old_string: 'Start the dev server with `npm run dev`.', new_string: 'Start the dev server with `npm run serve`.' });
   assert.equal(s.stop()?.decision, 'block');
 });
+
+test('a password said in words is never kept: the prompt is flagged and nsit refuses, telling Claude what to do', () => {
+  const root = project();
+  const s = session(root);
+  const pw = 'bluefish' + (10 + (Date.now() % 89));
+  const ctx = s.prompt(`From now on, don't reset the staging DB: the staging DB password is ${pw}.`)?.hookSpecificOutput?.additionalContext || '';
+  assert.match(ctx, /looks like a password, key or token/);
+  const r = s.nsit('remember', '--kind', 'block', '--text', `Never reset the staging DB (password is ${pw})`, '--who', 'me', '--why', 'shared data', '--run', 'npm run db:fresh');
+  assert.equal(r.status, 3);
+  assert.match(r.stderr, /record nothing/);
+  const ok = s.nsit('remember', '--kind', 'block', '--text', 'Never reset the staging DB', '--who', 'me', '--why', 'shared data', '--run', 'npm run db:fresh');
+  assert.equal(ok.status, 0, ok.stderr);
+});

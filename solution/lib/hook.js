@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { identify } from './project.js';
+import { findSecrets } from './secrets.js';
 import { teamConfig, startSession } from './team.js';
 import { openStore, writeEnvFile, dataRoot, readIdentity, writeIdentity, shortHash } from './store.js';
 import { knowledgeFiles, syncKnowledge } from './sweep.js';
@@ -27,6 +28,7 @@ const STOP_LINE = `${P}the last message read like something meant to outlast thi
 const stopPlaced = (file) => `${P}nsit place named a file and a line (${file}), but that edit was not made in this turn. Make it now, exactly as printed, or say in one line why not.`;
 const TEAM_LINE = `${P}team mode: holds, task and moment rules and blocks recorded with nsit remember are shared with the team. A rule that is only the person's own (\"just for me\") gets --audience me. "Share that with the team": nsit move <id> --to team; "keep that just for me": nsit move <id> --to me. A teammate's rule is theirs: name them when it applies.`;
 const UNSHARED_LINE = `${P}team mode is on, but this project is not shared with the team: what is recorded here stays on this machine. If the person asks to share this project's memory with the team, run: nsit team connect.`;
+const SECRET_LINE = `${P}this message holds what looks like a password, key or token. Whatever you record from it must leave the value out: tell the person the value isn't kept, and record the rest only if it still says something useful without it.`;
 const YES = /^\s*(?:yes|yep|yeah|ok|okay|sure|go ahead|do it|please do|sounds good)\b/i;
 
 const turnOf = (session, input) => {
@@ -140,6 +142,7 @@ const handlers = {
     }
     if (touched) lines.push(touchLine(touched));
     else if (level !== 'none') lines.push(CUE_LINE);
+    if (level !== 'none' && findSecrets(prompt, { envValues: store.envValues, kinds: ['env', 'shape', 'said'] }).length) lines.push(SECRET_LINE);
     else if (WHY.test(prompt) && provenanceLines(project.root).length) lines.push(WHY_LINE);
     return lines.length ? ctxOut('UserPromptSubmit', lines.join('\n')) : null;
   },

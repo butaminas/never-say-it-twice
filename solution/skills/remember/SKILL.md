@@ -6,7 +6,7 @@ description: Record what should outlast this task. Use when the person, in passi
 # Record it once, in the right place
 
 Record it now, in this turn, without asking first: the person sees the edit and can undo it.
-Never record a secret (a key, token, password or `.env` value). Name the variable instead.
+Never record a secret (a key, token, password or `.env` value), even when the person says it in passing. Tell them the value isn't kept. Record the rest only if it still says something useful without it, naming the secret instead ("the staging DB password").
 If it only matters for the task at hand, or it is already recorded as it stands, record nothing and say so in one line. A remark that holds for a time ("just for today", "until Friday") is not only for the task at hand: it is a hold, ending then.
 
 ## 1. Pick the kind

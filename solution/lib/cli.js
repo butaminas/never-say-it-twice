@@ -133,7 +133,7 @@ const commands = {
     const fields = [opt.text, opt.who, opt.why, opt.until, opt.paths, opt.task, opt.also, opt.before, opt.run, opt.trigger, opt.written].filter((x) => typeof x === 'string');
     if (findSecrets(fields.join('\n'), { envValues: store.envValues }).length) {
       const names = envNamesIn(fields.join('\n'), store.envValues);
-      throw new Refusal(3, `nsit remember: the text holds what looks like a secret (${names.length ? `the value of ${names.join(', ')} from .env` : 'a key, token or .env value'}). Run it again without that value; name the variable instead.`);
+      throw new Refusal(3, `nsit remember: the text holds what looks like a secret (${names.length ? `the value of ${names.join(', ')} from .env` : 'a password, key or token'}). Memories never hold a secret. Tell the person that value can't be kept. If the rule still says something useful without it, run this again with the value left out (name it instead, e.g. \"the staging DB password\"); if it doesn't, record nothing. Either way, say in one line what was saved and what wasn't.`);
     }
     const me = whoami(project.root);
     const decided = String(resolveWho(opt.who, project.root)).split(/, | and /);
@@ -297,7 +297,7 @@ export async function main(argv) {
     return cmd({ pos, opt });
   } catch (e) {
     if (e instanceof Refusal) { err(e.message); return e.code; }
-    if (e instanceof SecretError) { err(`nsit ${name}: the text holds what looks like a secret (a key, token or .env value). Run it again without the value; name the variable instead.`); return 3; }
+    if (e instanceof SecretError) { err(`nsit ${name}: the text holds what looks like a secret (a password, key, token or .env value). Memories never hold a secret. Tell the person that value can't be kept. If the rule still says something useful without it, run this again with the value left out (name it instead, e.g. \"the staging DB password\"); if it doesn't, record nothing. Either way, say in one line what was saved and what wasn't.`); return 3; }
     throw e;
   }
 }
