@@ -1,5 +1,7 @@
 # Manual checks: what the automated runs can't cover
 
+For a quick hands-on run through all of these in about an hour, use [`../manual-testing.md`](../manual-testing.md).
+
 The fixture runs (`tests/run-all.sh`) are for quick, repeatable checks while building. The thorough test is the scenario docs 01–06 played by hand on the real projects in `../test-projects`. Do these once the plugin is ready, through `./try-plugin` unless a check says otherwise. Run every one with auto memory off (the final round) and once with it on.
 
 | # | Check | Why it isn't automated |

@@ -53,6 +53,20 @@ cd <this repo> && NSIT_MODE=team NSIT_TEAM_REPO="$T/team.git $T/org.git" ./try-p
 2. `NSIT_MODE=team NSIT_TEAM_REPO="$T/team.git $T/org.git" ./try-plugin "$T/solo"`: "Just so you know: nobody touches `docs/` until Friday." → recorded, no word about a team; `git -C "$T/team.git" log` and `git -C "$T/org.git" log` show nothing new.
 3. In the same session: "Share this project's memory with the team." → Claude asks which team, or runs `nsit team connect --team …` and says everyone with access to that repo reads its rules.
 
+## One project, two repos (a UI and its API)
+
+```sh
+git init -q --bare -b main "$T/one.git"
+mkdir "$T/ui" "$T/api"
+for r in ui api; do git -C "$T/$r" init -q && git -C "$T/$r" remote add origin "https://example.invalid/acme/shop-$r.git" && git -C "$T/$r" commit -q --allow-empty -m init; done
+cd <this repo> && NSIT_MODE=team NSIT_TEAM_REPO="$T/one.git" ./try-plugin "$T/ui"
+```
+
+1. "Share this project's memory with the team." → shared as `shop-ui`.
+2. "Nobody changes anything in `api/checkout/` until the payment review is done." → recorded and shared.
+3. `NSIT_MODE=team NSIT_TEAM_REPO="$T/one.git" ./try-plugin "$T/api"`: "This repo is the API of shop-ui; share its memory with the team as part of it." → Claude runs `nsit team connect --join shop-ui`.
+4. Fresh session in `$T/api`: "Create `api/checkout/notes.md`." → refused, naming the hold recorded in the UI repo.
+
 ## Things only a person can check
 
 - A real private remote over ssh, and over https with a credential helper.

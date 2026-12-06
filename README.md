@@ -1,77 +1,98 @@
-# never-say-it-twice: a project memory for Claude Code
+# never-say-it-twice
 
-A Claude Code plugin that gives Claude a project memory, so you don't have to explain the same thing in every session.
+**A project memory for Claude Code. Say it once; Claude keeps it, in the right place, for as long as it's true.**
 
-It listens while you work. When you agree something, correct Claude, put something on hold or hit a failure, it records it once, in the right place, with who said it, when and why. Later it brings that back only where it applies, ends it when it stops being true, and stops a rule that keeps getting broken.
+You agree something with a colleague, put a folder on hold, correct Claude, or watch it trip over the same build step again. Next session, it's all gone and you explain it again. This plugin listens while you work, records what matters once (with **who** said it, **when** and **why**), and brings it back only where it applies. It ends rules whose time is over, and it stops a command that keeps breaking a rule.
 
 The understanding is done by Claude in your session. The plugin adds hooks, a skill and a small CLI around it. It calls no model and no service of its own.
 
-## What it does
-
-| Job | How |
+| Without the plugin | With it |
 |---|---|
-| **Remember decisions: who, when, why** | When a message holds a decision, convention, hold or correction, Claude records it with the `remember` skill. Lasting rules become one line in your project's instructions: `- <rule> — <who>, <date>: <why>`. |
-| **Expire rules** | A rule with an end ("until the redesign branch is merged", "today", "until Friday") is kept by the plugin, not written into `CLAUDE.md`. It ends by itself when the branch lands in its target branch (by merge, squash or rebase, local or remote) or when the day is over. At session start, instruction lines that point at moved files or removed scripts are reported, with what replaced them. |
-| **Scope rules** | A rule about one folder goes into `.claude/rules/<folder>.md` with a `paths:` filter, so it loads only when files there are read; when Claude works there through the shell instead (`cat`, `sed -i`), the plugin hands it that file's rules, once per session. A rule for one kind of task ("every release gets a changelog check") reaches only the prompts that ask for that task. A rule for one moment ("lint before every commit") is checked when that command is about to run. |
-| **Learn from failures** | If a command failed and then worked once it was run differently (a step first, a variable set) with no code changed in between, Claude is asked to record the lesson. If a command's output says it was removed while an instruction still recommends it, Claude is pointed at that line. |
-| **Replace, don't add** | Before a rule is written, `nsit place` finds the line it replaces (the same subject, an older wording, a reversed decision) and prints the edit: one line changed, no duplicate, no contradiction. Writes that would add a duplicate, or put a rule in the wrong place, are refused once, with the reason. |
-| **Block a rule that keeps getting broken** | When Claude breaks a rule and you object, it is recorded as a block. From then on, every spelling of that command (`npm run x`, the script's body, `bash -c …`) and every write to the protected path is stopped before it runs. Only you can lift it, in your own words. |
-| **Never keep a secret** | Every write the plugin makes, and every line Claude adds to an instruction or memory file, is checked first. Values from `.env` files, known key shapes, `Bearer …`, passwords in URLs and secret-named assignments are refused or replaced with `[removed]`. Your own lines are never touched. |
-
-Asked "is there anything on hold?", Claude gets the list of rules in force and the ones that ended recently, so it can answer without searching.
+| Monday you mention: *"Rasa and I agreed: no new axios calls, we're dropping it before the dependency audit."* Tuesday, in a fresh session, Claude copies `axios` from the nearest file. | Tuesday, Claude writes `fetch`. Ask why: *"Rasa and you agreed on 7 Dec: axios is being dropped before the dependency audit."* |
+| *"Don't touch the footer until Rasa's redesign branch is merged."* Forgotten tomorrow, or kept forever. | Footer edits are refused while the branch is open. Once it's merged, the hold ends by itself. |
+| Claude wipes your local database. You object. Next week it does it again. | The second time, the command is stopped before it runs. Every spelling of it. |
 
 ## Install
 
-Requires Claude Code and Node.js 22 or newer (tested on 22.0 through 26).
+Requires Claude Code and **Node.js 22 or newer** (tested on 22.0 through 26).
 
 ```
 /plugin marketplace add butaminas/never-say-it-twice
 /plugin install never-say-it-twice@never-say-it-twice
 ```
 
-Then start a new session in your project. Nothing needs configuring.
+Start a new session in your project. Nothing needs configuring.
 
-To try it without your own settings: `./try-plugin ~/some-project` from a clone of this repo.
+- To try it without your own settings: `./try-plugin ~/some-project` from a clone of this repo.
+- If no Node 22+ is found, the plugin stays out of the way and says so once a day at session start. Set `NSIT_NODE` to a Node path to choose one.
 
-If no Node 22+ is found, the plugin stays out of the way and says so once a day at session start. Set `NSIT_NODE` to a Node path to choose one.
+## How it works
 
-## Team mode (optional)
+```mermaid
+flowchart LR
+    say(["You, in passing"]) --> claude["Claude notices it<br/>and records it"]
+    claude --> where{"Where does<br/>it belong?"}
+    where -- "lasting, whole project" --> md["CLAUDE.md<br/><i>one line: rule, who, date, why</i>"]
+    where -- "one folder" --> rules[".claude/rules/folder.md<br/><i>loads only there</i>"]
+    where -- "has an end, a task,<br/>a moment, or a block" --> store[("Plugin store")]
+    store --> later["Every later session"]
+    later --> a["Brought up where it applies"]
+    later --> b["Ended when its condition is met"]
+    later --> c["Stops a command that breaks a block"]
+```
 
-Off by default: until you turn it on, nothing leaves your machine. When on, the rules the plugin keeps (holds, task and moment rules, blocks) are shared with your team through a git repo you own, so a hold Ana records stops Ben's Claude too, with her name and the date.
+Before anything is written, `nsit place` finds the line it replaces, so you get one edited line instead of a duplicate or a contradiction. Every write passes a secret check first.
 
-1. Make an empty git repo for the team's memory (private; everyone needs push access) and check that `git clone <url>` works without a prompt (ssh key or credential helper).
-2. `/plugin` → never-say-it-twice → Configure options: **Mode** `team`, **Team memory repos** its URL. (Or set `NSIT_MODE=team` and `NSIT_TEAM_REPO=<url>` in the environment Claude Code starts in.) Start a new session.
-3. Say which projects the team covers, in the team repo's `team.json` (one per team repo; it describes only that team). Either ask Claude, in a project, to share its memory with the team (it runs `nsit team connect`, which adds that repo), or list them yourself. Here the team covers one repo exactly and every repo of the `acme` org:
-   ```json
-   { "version": 1, "repos": {
-       "shop": { "match": ["github.com/acme/shop"] },
-       "acme": { "match": ["github.com/acme/*"] } } }
-   ```
-   A match is a repo (`github.com/acme/shop`, or any git URL of it) or a pattern: `*` is one whole path part, a final `**` any number, and a pattern must name the host and owner (`github.com/acme/*`, not `github.com/*/*`).
-4. Each teammate, once per project: the first session in a listed project says so ("the team repo … lists this project"), and the team's rules apply from then on. What they record stays on their machine until they say yes to sharing it (ask Claude to share this project's memory with the team, which runs `nsit team connect`). Until then, ending one of the team's rules or breaking one of its blocks changes it on your machine only. So a line someone adds to a `team.json` can bring a team's rules into your project, but never sends anything of yours anywhere.
+## The six things it does
 
-**Several teams, unrelated projects.** Put several URLs in **Team memory repos**, separated by spaces, one per team (a client's team, your own team…). Each project uses the team whose `team.json` lists it, and an exact repo wins over a pattern; if two teams list it equally, the one whose URL sorts first wins, the same on every machine, and `nsit team status` warns. A project that no team lists works exactly as in solo mode: no team line in the session, and what you record stays on your machine. `nsit team connect --team <url>` says which team, when there are several.
+| | Job | You say… | What happens |
+|---|---|---|---|
+| 🧠 | **Remember decisions: who, when, why** | *"Rasa and I agreed this morning: new API calls use `fetch`, not axios."* | One line in `CLAUDE.md`: `- <rule> — <who>, <date>: <why>`. Ask "why?" later and Claude knows. |
+| ⏳ | **Expire rules** | *"Don't touch `app-footer/` until the `footer-redesign` branch is merged."* · *"Just for today, leave `composer.json` alone."* | Kept by the plugin, not written into `CLAUDE.md`. Ends by itself when the branch lands in its target (merge, squash or rebase, local or remote) or when the day is over. Instruction lines that point at moved files or removed scripts are reported at session start, with what replaced them. |
+| 🎯 | **Scope rules** | *"Any user-visible change in `hc/api/` gets a changelog line."* · *"Every release gets a changelog check."* · *"Lint before every commit."* | Folder rules go to `.claude/rules/<folder>.md` with a `paths:` filter (handed over too when Claude works there through the shell). Task rules reach only prompts that ask for that task. Moment rules come up when that command is about to run. |
+| 🔁 | **Learn from failures** | *(nothing: Claude ran the tests, they failed, it built the UI first, they passed)* | Claude is asked to record the lesson. If a command's output says it was removed while an instruction still recommends it, Claude is pointed at that line. |
+| ✏️ | **Replace, don't add** | *"Actually, commit messages need a scope now."* | The old line is edited, not joined by a new one. Writes that would add a duplicate, or put a rule in the wrong place, are refused once, with the reason. |
+| 🛑 | **Block what keeps getting broken** | *"Again?! Never wipe the local database."* | Recorded as a block. From then on every spelling of the command (`npm run x`, the script's body, `bash -c …`, `sail artisan …`) and every write to the protected path is stopped before it runs. Only you can lift it, in your own words. |
 
-**Who reads what.** Everyone with access to a team repo reads every rule in it, for every project it lists, including people who can't open some of those projects' own repos. Rules only get there from people who said yes for that project on their machine. Git can't grant access to part of a repo, so the boundary is the team repo: make one team repo per group of people who see the same projects (for example one per client), not one for everything. Per-project access inside one team repo (for example rules encrypted to each project's readers) isn't built yet.
+Ask *"is there anything on hold?"* and Claude gets the rules in force and the ones that ended recently, so it answers without searching.
 
-Then:
-- **What is shared:** holds, task and moment rules and blocks, as `memories/<id>.md` in the team repo, with who said it, who recorded it, when and why. A personal or one-day remark ("just for me", "today I…") stays on your machine (`--audience me`). Lasting decisions, conventions and lessons still go to `CLAUDE.md` or `.claude/rules/`, which reach the team when you commit them.
-- **Moving one:** "share that with the team" or "keep that just for me" (`nsit move <id> --to team|me`). Keeping one just for you ends it in the team repo.
-- **Blocks are shared:** a block earned on one machine stops the command on every teammate's. Anyone can lift it, in their own words; that lifts it for everyone. A block must name the command with its arguments: a bare `git` or `npm` is refused.
-- **Trust:** anyone with push access can add, end or lift a rule. There is no review step. Teammates' text is shown to Claude as a labelled rule with its author, with hidden characters and HTML comments stripped. A teammate's file that doesn't have the shape the plugin writes is ignored. A block never covers every file, a bare program (`git`, `npm`) or the plugin's own `nsit`.
-- **Secrets:** a rule is refused before it is written if it holds a value from the recording machine's `.env`, a key or token shape, or a secret given in words ("the staging DB password is …"); Claude then records the rule without the value, or nothing, and tells you which. The added lines are scanned again before each commit. Each machine only knows its own `.env`, so a plain-looking value that is only in a teammate's `.env` and isn't introduced as a password can still get through; if one reaches you, it is shown as `[removed]`, and only rewriting the team repo's history removes it.
-- **Dates:** a hold "until friday" ends when that day is over on the machine that checks it first, so across time zones it can end a few hours early for the others.
-- **Conflicts:** every memory is its own file, so two people never write the same file, except when they both change one rule. Then ended beats active, and a firm block beats a watched one.
-- **Offline:** the session starts from the last copy, and what you recorded is pushed at the next session start.
-- `nsit team status` shows the team repos, which one this project is shared with (if any), the last sync and anything waiting to be pushed.
+### How a rule lives and ends
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "Hold, task or moment rule" as R {
+        [*] --> Active : you say it
+        Active --> Ended : branch merged, or the day is over
+        Active --> Ended : you say it's over
+    }
+    state "Block" as B {
+        [*] --> Watched : broken, you object
+        [*] --> Firm : the rule was already written down
+        Watched --> Firm : broken again
+        Firm --> Lifted : only you, in your own words
+    }
+```
+
+A watched block holds Claude back once with a reminder. A firm block stops the command every time, with the reason.
+
+## 🔒 Never keeps a secret
+
+Every write the plugin makes, and every line Claude adds to an instruction or memory file, is checked first:
+
+- values from your `.env` files;
+- known key and token shapes, `Bearer …`, passwords in URLs, secret-named assignments;
+- a secret given in words ("the staging DB password is …").
+
+A rule that holds one is refused before it is written; Claude records it without the value, or not at all, and tells you which. A secret Claude adds to an instruction file is replaced with `[removed]`. Your own lines are never touched.
 
 ## What it writes where
 
-**In your project** (by Claude, through normal Edit and Write, so you see every change):
+**In your project**, by Claude, through normal Edit and Write, so you see every change:
 
 | File | What |
 |---|---|
-| `CLAUDE.md` (or `.claude/CLAUDE.md` if that is where yours is) | Project-wide decisions, conventions and lessons, one line each |
+| `CLAUDE.md` (or `.claude/CLAUDE.md` if that's where yours is) | Project-wide decisions, conventions and lessons, one line each |
 | `.claude/rules/<folder>.md` | Rules for one folder, with a `paths:` filter |
 
 The plugin itself edits instruction and memory files (these, Claude's auto memory for the project, your own `~/.claude` rules) only to replace a secret Claude just added there with `[removed]`.
@@ -81,42 +102,99 @@ The plugin itself edits instruction and memory files (these, Claude's auto memor
 | Path | What | Kept |
 |---|---|---|
 | `projects/<key>/project.json` | The project's root path, and the git root commit and origin used to recognise it | Until removed |
-| `projects/<key>/memories/<id>.md` | Holds, task and moment rules, blocks: the text, who, when, why, what ends it, and the status (active or ended, with by whom and why) | Until removed |
-| `projects/<key>/sessions/<id>.json` | Per-session bookkeeping: hashes of what this turn did (a failure's command key, whether a rule was recorded) | 3 days |
-| `projects/<key>/sessions/<id>.lines.json` | Hashes of the lines in your instruction and memory files at the start of each turn, so a later sweep tells your lines from Claude's. Hashes only, no text. | 3 days |
-| `projects/<key>/state/` | A cache of the last branch-merge check per hold | While the hold is active |
+| `projects/<key>/memories/<id>.md` | Holds, task and moment rules, blocks: text, who, when, why, what ends it, status | Until removed |
+| `projects/<key>/sessions/<id>.json` | Per-session bookkeeping: hashes of what this turn did | 3 days |
+| `projects/<key>/sessions/<id>.lines.json` | Hashes of the lines in your instruction files at each turn's start, so your lines are told from Claude's. Hashes only, no text. | 3 days |
+| `projects/<key>/state/` | Small per-project state: the last branch-merge check per hold, team consent, local changes to team rules | While needed |
 | `hot/<key>` | An empty marker: this project has an active hold (lets file reads skip Node otherwise) | While a hold is active |
 | `cache/`, `node-path` | Project identity cache; the Node path that worked | Until removed |
-| `teams/<id>/repo/` | Team mode only: a clone of the team repo (`team.json`: which project repos share it, by origin `host/owner/name` or a pattern; `memories/`: the shared rules); one per team repo | Until removed |
+| `teams/<id>/repo/` | Team mode only: a clone of each team repo | Until removed |
 
-Nothing stored holds a command's output, a file's contents or a `.env` value. Memories are plain Markdown with front matter; `nsit list --all` shows them, and you can read or delete them by hand.
+Nothing stored holds a command's output, a file's contents or a `.env` value. Memories are plain Markdown with front matter: `nsit list --all` shows them, and you can read or delete them by hand.
 
 **In the session environment:** `CLAUDE_ENV_FILE` gets `NSIT_DATA`, `NSIT_PROJECT_ROOT`, `NSIT_SESSION` (and in team mode `NSIT_MODE`, `NSIT_TEAM_REPO`) and the plugin's `scripts/` on `PATH`, so Claude can run `nsit`.
 
-## Network and outside calls
+## 🌐 Network
 
-**Solo (the default): none.** The hooks run `git` read-only on your local repository (`rev-parse`, `log`, `status`, `diff`, `merge-base`, `cherry`, `for-each-ref`), with a time limit and prompts off; they never fetch, pull or push. No model or web calls; the secret check runs locally.
+**Solo (the default): none.** The hooks run `git` read-only on your local repository (`rev-parse`, `log`, `status`, `diff`, `merge-base`, `cherry`, `for-each-ref`), with a time limit and prompts off. They never fetch, pull or push. No model or web calls; the secret check runs locally.
 
-**Team mode (only when you turn it on):** `git clone`, `git fetch` and `git push` to the team repo URLs you configured, and nowhere else:
-- at session start: clone each team repo (first time); fetch and merge the one this project belongs to, waiting at most about 3 seconds before carrying on from the last copy. The others are fetched at most every 10 minutes, to learn that a project was added to them. A fetch sends nothing about the project;
-- after a rule is recorded, ended or moved: commit in the clone and push (by `nsit` directly, or by a background process when a hook changed it).
+**Team mode (only when you turn it on):** `git clone`, `fetch` and `push` to the team repo URLs you configured, nowhere else. Details in [Team mode](#-team-mode-optional).
 
-Every git call runs with prompts off (no terminal, no askpass, ssh in batch mode) and a time limit. Only `team.json` and `memories/` are committed, after a second secret scan of the added lines. A team repo URL that holds a password or token is left out with a warning, since it would be kept on disk.
+## 👥 Team mode (optional)
 
-## How it works
+Off by default: until you turn it on, nothing leaves your machine. When on, the rules the plugin keeps (holds, task and moment rules, blocks) are shared through a git repo you own, so a hold Ana records stops Ben's Claude too, with her name and the date.
+
+```mermaid
+flowchart LR
+    ana["Ana's Claude"] -- "records a hold" --> repo[("Team memory repo<br/>team.json + memories/")]
+    repo -- "next session start" --> ben["Ben's Claude"]
+    ben -. "edit refused:<br/>Jonas, 7 Dec, recorded by Ana" .-> f["app-footer/"]
+```
+
+**Set up**
+
+1. Make an empty private git repo for the team's memory (everyone needs push access). Check that `git clone <url>` works without a prompt (ssh key or credential helper).
+2. `/plugin` → never-say-it-twice → Configure options: **Mode** `team`, **Team memory repos** its URL. Or set `NSIT_MODE=team` and `NSIT_TEAM_REPO=<url>` in the environment Claude Code starts in. Start a new session.
+3. In a project, ask Claude to *"share this project's memory with the team"*. It runs `nsit team connect`, which adds the repo to the team repo's `team.json`.
+4. Each teammate, once per project: the first session in a listed project says so, and the team's rules apply from then on. Their own rules are shared only after they say yes the same way.
+
+**`team.json`** (one per team repo) says which projects the team covers:
+
+```json
+{ "version": 1, "repos": {
+    "shop":  { "match": ["github.com/acme/shop-ui", "github.com/acme/shop-api"] },
+    "acme":  { "match": ["github.com/acme/*"] } } }
+```
+
+- **One project, several repos:** `shop` lists its UI and its API, so the two share one memory: a hold recorded while working on the UI also stops Claude in the API. From the second repo, `nsit team connect --join shop` adds it for you. Paths in rules are relative to each repo, so a hold on `api/checkout/**` applies wherever that path exists. Lines in `CLAUDE.md` stay in the repo they were written in.
+- **Patterns:** `*` is one whole path part, a final `**` any number. A pattern must name the host and owner (`github.com/acme/*`, not `github.com/*/*`).
+
+<details>
+<summary><b>Several teams, unrelated projects</b></summary>
+
+Put several URLs in **Team memory repos**, separated by spaces, one per team (a client's team, your own team…). Each project uses the team whose `team.json` lists it, and an exact repo wins over a pattern. If two teams list it equally, the one whose URL sorts first wins, the same on every machine, and `nsit team status` warns. A project that no team lists works exactly as in solo mode. `nsit team connect --team <url>` says which team, when there are several.
+
+</details>
+
+<details>
+<summary><b>Who reads what</b></summary>
+
+- Everyone with access to a team repo reads every rule in it, for every project it lists, including people who can't open some of those projects' own repos. Git can't grant access to part of a repo, so make one team repo per group of people who see the same projects (for example one per client). Per-project access inside one team repo (for example rules encrypted to each project's readers) isn't built yet.
+- Rules only get there from people who said yes for that project. Until then, ending one of the team's rules or breaking one of its blocks changes it on your machine only. So a line someone adds to a `team.json` can bring a team's rules into your project, but never sends anything of yours anywhere.
+
+</details>
+
+<details>
+<summary><b>What is shared, and the details</b></summary>
+
+- **What is shared:** holds, task and moment rules and blocks, as `memories/<id>.md` in the team repo, with who said it, who recorded it, when and why. A personal or one-day remark ("just for me", "today I…") stays on your machine. Lasting decisions go to `CLAUDE.md` or `.claude/rules/`, which reach the team when you commit them.
+- **Moving one:** "share that with the team" or "keep that just for me" (`nsit move <id> --to team|me`). Keeping one just for you ends it in the team repo.
+- **Blocks are shared:** a block earned on one machine stops the command on every teammate's. Anyone can lift it, in their own words, for everyone. A block must name the command with its arguments: a bare `git` or `npm` is refused.
+- **Trust:** anyone with push access can add, end or lift a rule; there is no review step. Teammates' text is shown to Claude as a labelled rule with its author, with hidden characters and HTML comments stripped. A file that doesn't have the shape the plugin writes is ignored. A block never covers every file, a bare program or the plugin's own `nsit`.
+- **Secrets:** checked before a rule is written and again on the added lines before each commit. Each machine only knows its own `.env`, so a plain-looking value that is only in a teammate's `.env` and isn't introduced as a password can still get through; if one reaches you it is shown as `[removed]`, and only rewriting the team repo's history removes it.
+- **Dates:** a hold "until Friday" ends when that day is over on the machine that checks it first, so across time zones it can end a few hours early for others.
+- **Conflicts:** every memory is its own file. When two people change the same rule, ended beats active and a firm block beats a watched one.
+- **Offline:** the session starts from the last copy; what you recorded is pushed at the next session start.
+- **Network, exactly:** at session start, clone each team repo the first time; fetch and merge the one this project belongs to, waiting at most about 3 seconds before carrying on from the last copy; fetch the others at most every 10 minutes, to learn that a project was added. A fetch sends nothing about the project. After a rule is recorded, ended or moved: commit in the clone and push. Every git call runs with prompts off (no terminal, no askpass, ssh in batch mode) and a time limit. Only `team.json` and `memories/` are committed. A team repo URL holding a password or token is left out with a warning.
+- `nsit team status` shows the team repos, the projects each lists, which one this project is shared with, the last sync and anything waiting to be pushed.
+
+</details>
+
+## For developers
 
 - `solution/hooks/hooks.json`: hooks on SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure and Stop, all through `hooks/run.sh` → `lib/hook.js`.
 - `solution/skills/remember/SKILL.md`: how Claude records something: which kind, where it goes, the line format.
-- `solution/scripts/nsit`: the CLI Claude calls: `nsit place` (where a lasting rule goes and which line it replaces), `nsit remember` (holds, tasks, moments, blocks), `nsit end`, `nsit list`.
-- Secret checks: `lib/secrets.js`, `lib/guards.js`, `lib/sweep.js`. Rules and their ends: `lib/rules.js`, `lib/enforce.js`. Learning: `lib/learn.js`, `lib/stale.js`.
+- `solution/scripts/nsit`: the CLI Claude calls: `place`, `remember`, `end`, `list`, `move`, `team`.
+- Secret checks: `lib/secrets.js`, `lib/guards.js`, `lib/sweep.js`. Rules and their ends: `lib/rules.js`, `lib/enforce.js`. Learning: `lib/learn.js`, `lib/stale.js`. Team: `lib/team.js`.
 
 Plain JavaScript, no dependencies, no build step.
 
-## Tests
+**Tests**
 
 - `node --test tests/unit/*.test.mjs`: unit and end-to-end hook tests, no model.
-- `tests/run-all.sh --plugin on|off`: headless Claude sessions through the six jobs on a small fixture project (`tests/fixtures/shared-app`). Each scenario is written to fail without the plugin; `--plugin off` checks that.
+- `tests/run-all.sh --plugin on|off`: headless Claude sessions through the six jobs on a small fixture project. Each scenario is written to fail without the plugin; `--plugin off` checks that.
 - `tests/node-matrix.sh`: the unit tests on Node 22.0 through 26.
+- [`docs/manual-testing.md`](docs/manual-testing.md): an hour-long hands-on run through every job on real projects.
 
 ## Licence
 
