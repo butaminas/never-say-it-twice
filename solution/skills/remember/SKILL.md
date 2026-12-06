@@ -57,7 +57,7 @@ nsit remember --kind moment --text '…' --who '…' --why '…' --before '<comm
 Don't also write these to `CLAUDE.md`: there they would never end and would load everywhere.
 When the person lifts a hold or drops a rule: `nsit end <id> --why '…'` (`nsit list` shows the ids).
 
-When the person asks to share this project's memory with their team: `nsit team connect` (`--team <url>` when `nsit team status` lists several team repos). Tell them everyone with access to that team repo will read its rules.
+When the person asks to share this project's memory with their team: `nsit team connect` (`--team <url>` when `nsit team status` lists several team repos). If they say this repo belongs with another one (its UI and its API), add `--join <that project's name in nsit team status>`: the two then share one memory. Tell them everyone with access to that team repo will read its rules.
 
 ## 4. A rule that got broken (block): the plugin stops it next time
 

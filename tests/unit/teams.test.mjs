@@ -229,3 +229,34 @@ test('teams (review 2): a machine that has not said yes changes team rules only 
   assert.match(s.first?.systemMessage || '', /can't clone team repo/);
   assert.match(s.nsit('team', 'status').stdout, /clone: failed/);
 });
+
+test('teams: one team.json entry listing two repos (UI and API) makes them one project memory', () => {
+  const team = teamRepo({ shop: { match: ['example.invalid/acme/shop-ui', 'example.invalid/acme/shop-api'] } });
+  const env = { NSIT_MODE: 'team', NSIT_TEAM_REPO: team };
+  const ui = session(at('https://example.invalid/acme/shop-ui.git'), tmpdir(), env);
+  assert.equal(ui.nsit('team', 'connect').status, 0);
+  assert.equal(hold(ui, 'Nobody changes the checkout API contract', 'api/checkout/**').status, 0);
+  const apiRoot = at('git@example.invalid:acme/shop-api.git');
+  const api = session(apiRoot, tmpdir(), env);
+  assert.match(api.nsit('list').stdout, /checkout API contract/, 'the UI repo\'s rule reaches the API repo');
+  api.prompt('Change the checkout endpoint.');
+  assert.ok(denied(api.pre('Edit', { file_path: path.join(apiRoot, 'api/checkout/x.js'), old_string: 'a', new_string: 'b' })));
+});
+
+test('teams: connect --join puts a second repo into an existing project, so the two share one memory', () => {
+  const team = teamRepo({});
+  const env = { NSIT_MODE: 'team', NSIT_TEAM_REPO: team };
+  const ui = session(at('https://example.invalid/acme/shop-ui.git'), tmpdir(), env);
+  assert.match(ui.nsit('team', 'connect').stdout, /shared as "shop-ui"/);
+  assert.equal(hold(ui, 'Nobody changes the checkout API contract', 'api/checkout/**').status, 0);
+  const api = session(at('https://example.invalid/acme/shop-api.git'), tmpdir(), env);
+  assert.match(api.nsit('team', 'status').stdout, /projects in team\.json: shop-ui/);
+  assert.equal(api.nsit('team', 'connect', '--join', 'nope').status, 1);
+  const j = api.nsit('team', 'connect', '--join', 'shop-ui');
+  assert.equal(j.status, 0, j.stderr);
+  assert.match(j.stdout, /shared as "shop-ui"/);
+  api.start();
+  assert.match(api.nsit('list').stdout, /checkout API contract/);
+  const raw = JSON.parse(execFileSync('git', ['--git-dir', team, 'show', 'main:team.json']).toString());
+  assert.deepEqual(raw.repos['shop-ui'].match, ['example.invalid/acme/shop-ui', 'example.invalid/acme/shop-api']);
+});

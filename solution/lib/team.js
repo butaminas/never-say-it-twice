@@ -381,7 +381,9 @@ export function pickTeam(cfg, want) {
 // `nsit team connect`: the person's yes to sharing this project with a team. Adds it to that team's
 // team.json when it isn't listed there exactly yet. Returns the team ({ id, url, name }) to record
 // as accepted on this machine.
-export function connect(data, cfg, project, { name = null, team = null, envValues = [] } = {}) {
+// `join`: the name of a project already in team.json (say the UI repo) that this repo (the API) is part of:
+// the two then share one memory.
+export function connect(data, cfg, project, { name = null, join = null, team = null, envValues = [] } = {}) {
   const key = repoKey(project);
   if (!key) return { error: 'this project has no git history yet, so teammates could not recognise it. Commit once, then connect.' };
   const best = bestTeam(data, cfg, key);
@@ -397,16 +399,25 @@ export function connect(data, cfg, project, { name = null, team = null, envValue
   const p = pull(c.dir, { timeout: 10000, envValues });
   if (p.error) return { error: `can't fetch the team repo: ${p.error}` };
   const have = repoMatch(c.dir, key);
-  if (have && (have.exact || !best || best.id === t.id)) return { dir: c.dir, id: t.id, name: have.name, url: t.url, already: true };
+  if (have && join && have.exact && have.name !== join) return { error: `that team already lists this repo as "${have.name}". To join it to "${join}", move its line in team.json.` };
+  if (have && (have.exact || !best || best.id === t.id) && (!join || have.name === join)) return { dir: c.dir, id: t.id, name: have.name, url: t.url, already: true };
   // Add the one entry to team.json as the team wrote it: what this version doesn't read is kept.
   let raw = {};
   try { raw = JSON.parse(fs.readFileSync(path.join(c.dir, 'team.json'), 'utf8')); } catch { /* none yet */ }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) raw = {};
   if (!raw.repos || typeof raw.repos !== 'object' || Array.isArray(raw.repos)) raw.repos = {};
-  let n = String(name || key.split('/').pop() || 'project').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').slice(0, 40) || 'project';
-  for (let i = 2; Object.hasOwn(raw.repos, n); i++) n = `${n.replace(/-\d+$/, '')}-${i}`;
+  let n;
+  if (join) {
+    const g = Object.hasOwn(raw.repos, join) ? raw.repos[join] : null;
+    if (!g || typeof g !== 'object' || !Array.isArray(g.match)) return { error: `no project "${join}" in that team's team.json (nsit team status lists the names)` };
+    g.match.push(key);
+    n = join;
+  } else {
+    n = String(name || key.split('/').pop() || 'project').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').slice(0, 40) || 'project';
+    for (let i = 2; Object.hasOwn(raw.repos, n); i++) n = `${n.replace(/-\d+$/, '')}-${i}`;
+    raw.repos[n] = { match: [key] };
+  }
   raw.version = raw.version || 1;
-  raw.repos[n] = { match: [key] };
   writeChecked(path.join(c.dir, 'team.json'), JSON.stringify(raw, null, 2) + '\n', envValues);
   const cm = commit(c.dir, `never-say-it-twice: share ${n}`, { envValues });
   if (cm.error) return { error: cm.error };
@@ -430,6 +441,8 @@ export function describe(data, project, env = process.env, accepted = null) {
     let last = null;
     try { last = fs.statSync(path.join(dir, '.git', 'FETCH_HEAD')).mtime.toISOString(); } catch { /* never */ }
     lines.push(`  clone: ${dir}`, `  last sync: ${last || 'never'}${n ? `, waiting to be pushed: ${n} commit(s)` : ''}`);
+    const names = Object.keys(manifest(dir).repos);
+    lines.push(`  projects in team.json: ${names.length ? names.slice(0, 30).join(', ') + (names.length > 30 ? `, and ${names.length - 30} more` : '') : 'none yet'}`);
   }
   if (!mine) lines.push(`this project: not shared (memories stay on this machine; to share it: nsit team connect${cfg.teams.length > 1 ? ' --team <url>' : ''})`);
   else {

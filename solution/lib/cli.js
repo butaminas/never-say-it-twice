@@ -38,7 +38,7 @@ const HELP = `nsit: project memory for Claude Code (never-say-it-twice)
   team mode only:
   nsit remember … --audience me   keep it for yourself (personal, or only for today); default: the team
   nsit move <id> --to team|me     share a memory with the team, or keep it just for yourself
-  nsit team status|connect [--team <url>]  the team repos, and sharing this project's memory with one of them
+  nsit team status|connect [--team <url>] [--join <project>]  the team repos, and sharing this project's memory with one of them (--join: one memory with another repo of the same project, e.g. its UI and its API)
 `;
 
 const BOOLEAN = new Set(['all', 'as-is', 'json']);
@@ -252,7 +252,7 @@ const commands = {
       if (!cfg) throw new Refusal(2, 'nsit team connect: team mode is off. Turn it on in /plugin → never-say-it-twice → Configure options (Mode: team, Team memory repos: their git URLs), then start a new session.');
       if (cfg.error) throw new Refusal(2, `nsit team connect: ${cfg.error}`);
       const store = openStore(project, { push: 'none' });
-      const r = connect(dataRoot(), cfg, project, { name: typeof opt.name === 'string' ? opt.name : null, team: typeof opt.team === 'string' ? opt.team : null, envValues: store.envValues });
+      const r = connect(dataRoot(), cfg, project, { name: typeof opt.name === 'string' ? opt.name : null, join: typeof opt.join === 'string' ? opt.join : null, team: typeof opt.team === 'string' ? opt.team : null, envValues: store.envValues });
       if (r.error) throw new Refusal(1, `nsit team connect: ${r.error}`);
       store.setState('team', { id: r.id, url: r.url, name: r.name, at: new Date().toISOString() });
       out(`This project is now shared as "${r.name}" with ${r.url}${r.already ? ' (that team already listed it; from now on this machine shares too)' : ''}. Holds, task and moment rules and blocks recorded from now on are shared${r.already || r.pushed ? '' : ` (the push failed: ${r.pushError}; it is retried at the next session start)`}. To share one recorded earlier: nsit move <id> --to team. Everyone with access to that team repo reads them, also people who can't open this project's own repo.`);
