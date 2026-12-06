@@ -26,6 +26,7 @@ const touchLine = (f) => `${P}part of this message is on the same topic as a lin
 const WHY_LINE = `${P}recorded rules in this project carry who said them, the date and the reason. If the answer rests on one, give all three.`;
 const STOP_LINE = `${P}the last message read like something meant to outlast this task (a decision, convention, hold, deadline or correction), and nothing was recorded in this turn. If it should last, record it now with the never-say-it-twice:remember skill; don't ask first. A remark that holds for a time ("just for today", "until Friday", "until X is merged") outlasts this task: record it as a hold with that end. If it is already recorded as it stands, or it only concerned this task, say so in one line.`;
 const stopPlaced = (file) => `${P}nsit place named a file and a line (${file}), but that edit was not made in this turn. Make it now, exactly as printed, or say in one line why not.`;
+const listedLine = (url) => `${P}team mode: the team repo ${url} lists this project, so its teammates' rules apply here, but the person hasn't shared this project from this machine: what is recorded stays here (--audience team is refused). If they ask to share it: nsit team connect.`;
 const TEAM_LINE = `${P}team mode: holds, task and moment rules and blocks recorded with nsit remember are shared with the team. A rule that is only the person's own (\"just for me\") gets --audience me. "Share that with the team": nsit move <id> --to team; "keep that just for me": nsit move <id> --to me. A teammate's rule is theirs: name them when it applies.`;
 const SECRET_LINE = `${P}this message holds what looks like a password, key or token. Whatever you record from it must leave the value out: tell the person the value isn't kept, and record the rest only if it still says something useful without it.`;
 const YES = /^\s*(?:yes|yep|yeah|ok|okay|sure|go ahead|do it|please do|sounds good)\b/i;
@@ -92,7 +93,17 @@ const handlers = {
     if (store.readOnly) out.systemMessage = 'never-say-it-twice: this project\'s memory was written by a newer version of the plugin, so this version only reads it. Update the plugin to record new memories.';
     if (shared && shared.error && ctx.input.source === 'startup') out.systemMessage = `never-say-it-twice: ${shared.error}`;
     const lines = [staleLines(project.root)];
-    if (shared && shared.name) lines.push(TEAM_LINE);
+    if (shared && shared.name && store.team) {
+      if (store.team.accepted) lines.push(TEAM_LINE);
+      else {
+        lines.push(listedLine(shared.url));
+        // Tell the person once per team: a teammate's team.json line brings its rules here.
+        try {
+          const seen = store.getState('team-seen', {});
+          if (seen.id !== shared.id) { store.setState('team-seen', { id: shared.id }); out.systemMessage = [out.systemMessage, `never-say-it-twice: the team repo ${shared.url} lists this project, so its team's rules apply here. What you record stays on this machine until you share it (ask Claude to share this project's memory with the team).`].filter(Boolean).join('\n'); }
+        } catch { /* shown next time */ }
+      }
+    }
     const text = lines.filter(Boolean).join('\n');
     if (text) out.hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext: text };
     return Object.keys(out).length ? out : null;

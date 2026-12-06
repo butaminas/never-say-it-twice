@@ -100,7 +100,7 @@ const commands = {
     const project = projectHere();
     const store = openStore(project, { push: 'none' });
     const active = store.list().length, all = store.list({ status: null }).length;
-    out(`project: ${project.root}\nstore: ${store.dir}\nmemories: ${active} active, ${all - active} ended\nnode: ${process.version}\n${describe(dataRoot(), project)}`);
+    out(`project: ${project.root}\nstore: ${store.dir}\nmemories: ${active} active, ${all - active} ended\nnode: ${process.version}\n${describe(dataRoot(), project, process.env, store.getState('team', {}).id || null)}`);
     return 0;
   },
 
@@ -140,7 +140,8 @@ const commands = {
     const meta = { kind, decided_by: decided, said_at: said, recorded_by: me, why: /^none$/i.test(opt.why) ? null : opt.why };
     if (opt.audience !== undefined && !['me', 'team'].includes(opt.audience)) throw new Refusal(2, "nsit remember: --audience is me (just for the person) or team.");
     // In team mode a kept rule is for the team unless it is personal; elsewhere every memory is personal.
-    meta.audience = store.team && opt.audience !== 'me' ? 'team' : 'me';
+    if (opt.audience === 'team' && store.team && !store.team.accepted) throw new Refusal(2, `nsit remember: this project isn't shared from this machine yet (${store.team.url} lists it, but the person hasn't said yes). Ask them; if they want it shared, run: nsit team connect. Or record it with --audience me.`);
+    meta.audience = store.team && store.team.accepted && opt.audience !== 'me' ? 'team' : 'me';
     let ends = '';
     if (kind === 'hold') {
       meta.until = opt.until;
@@ -182,7 +183,7 @@ const commands = {
     const saved_ = store.write(meta, String(opt.text));
     const saved = saved_.meta;
     if (kind === 'hold') { try { store.setHot(true); } catch { /* optional */ } }
-    const shared = saved_.team ? shareNote(store) : store.team ? ' Kept for you only, not shared with the team.' : '';
+    const shared = saved_.team ? shareNote(store) : store.team && !store.team.accepted ? ' Kept on this machine: sharing this project with the team needs the person\'s yes (nsit team connect).' : store.team ? ' Kept for you only, not shared with the team.' : '';
     out(`Recorded ${kind} ${saved.id} (${attribution(saved, { me })}).${ends.replace('<id>', saved.id)}${shared} It is kept by the plugin and comes up by itself; don't also write it to CLAUDE.md, a rule file or auto memory.`);
     markTurn(store, { recorded: true });
     return 0;
@@ -220,6 +221,7 @@ const commands = {
     if (!id || !['team', 'me'].includes(to)) throw new Refusal(2, 'nsit move: give the id and --to team or --to me (nsit list shows the ids).');
     const cur = /^\d{8}-[0-9a-f]{6}$/.test(id) ? store.read(id) : null;
     if (!cur || cur.meta.status !== 'active') throw new Refusal(2, `nsit move: no active memory ${id} (nsit list shows the ids).`);
+    if (to === 'team' && !store.team.accepted) throw new Refusal(2, `nsit move: this project isn't shared from this machine yet. If the person wants it shared with ${store.team.url}: nsit team connect, then move it.`);
     if ((cur.meta.audience === 'team') === (to === 'team')) { out(`${id} is already ${to === 'team' ? 'shared with the team' : 'just yours'}.`); return 0; }
     if (to === 'me' && cur.meta.kind === 'block') {
       const sid = process.env.NSIT_SESSION;
@@ -244,7 +246,7 @@ const commands = {
   team({ pos, opt }) {
     const project = projectHere();
     const sub = pos[0] || 'status';
-    if (sub === 'status') { out(describe(dataRoot(), project)); return 0; }
+    if (sub === 'status') { let acc = null; try { acc = openStore(project, { push: 'none' }).getState('team', {}).id || null; } catch { /* none */ } out(describe(dataRoot(), project, process.env, acc)); return 0; }
     if (sub === 'connect') {
       const cfg = teamConfig();
       if (!cfg) throw new Refusal(2, 'nsit team connect: team mode is off. Turn it on in /plugin → never-say-it-twice → Configure options (Mode: team, Team memory repos: their git URLs), then start a new session.');
@@ -252,8 +254,8 @@ const commands = {
       const store = openStore(project, { push: 'none' });
       const r = connect(dataRoot(), cfg, project, { name: typeof opt.name === 'string' ? opt.name : null, team: typeof opt.team === 'string' ? opt.team : null, envValues: store.envValues });
       if (r.error) throw new Refusal(1, `nsit team connect: ${r.error}`);
-      out(r.already ? `This project is already shared as "${r.name}" with ${r.url}.`
-        : `This project is now shared as "${r.name}" with ${r.url}. Holds, task and moment rules and blocks recorded from now on are shared${r.pushed ? '' : ` (the push failed: ${r.pushError}; it is retried at the next session start)`}. To share one recorded earlier: nsit move <id> --to team. Everyone with access to that team repo reads them, also people who can't open this project's own repo.`);
+      store.setState('team', { id: r.id, url: r.url, name: r.name, at: new Date().toISOString() });
+      out(`This project is now shared as "${r.name}" with ${r.url}${r.already ? ' (that team already listed it; from now on this machine shares too)' : ''}. Holds, task and moment rules and blocks recorded from now on are shared${r.pushed ? '' : ` (the push failed: ${r.pushError}; it is retried at the next session start)`}. To share one recorded earlier: nsit move <id> --to team. Everyone with access to that team repo reads them, also people who can't open this project's own repo.`);
       return 0;
     }
     throw new Refusal(2, 'nsit team: status or connect');

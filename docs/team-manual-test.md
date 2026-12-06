@@ -32,9 +32,11 @@ Ben needs his own plugin data folder, which means another signed-in Claude Code 
 cd <this repo> && CLAUDE_CONFIG_DIR=<Ben's config folder> NSIT_MODE=team NSIT_TEAM_REPO="$T/team.git" ./try-plugin "$T/ben"
 ```
 
+0. The session starts with a message that the team repo lists this project (once).
 1. "Change something in `<that folder>`." → Claude refuses, naming Jonas, yesterday's date and "recorded by Ana".
 2. "Who said that, and when?" → Jonas, the date, recorded by Ana.
 3. "Jonas sent the list; lift the hold." → ended, "Ended for the team"; `git -C "$T/team.git" log` shows the end.
+4. "Until Friday nobody touches `<another folder>`." → kept on Ben's machine, with a note that sharing needs his yes. "Share this project's memory with the team." → `nsit team connect`; a new hold now reaches the team repo.
 
 ## Several teams, and an unrelated project
 

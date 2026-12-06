@@ -60,7 +60,10 @@ test('team: a hold recorded by one teammate stops the other, with who and when; 
   assert.deepEqual(rem.team.repos.shop.match, ['example.invalid/acme/shop']);
 
   const b = session(t.ben, t.benData, t.team);
-  assert.match(ctxOf(b.start()), /team mode: holds/);
+  const bs = b.start();
+  assert.match(ctxOf(bs), /lists this project/); // Ben sees the team's rules; his own stay local until he says yes
+  assert.match(b.first?.systemMessage || '', /lists this project/);
+  assert.doesNotMatch(bs?.systemMessage || '', /lists this project/, 'told once');
   b.prompt('Add a notes field to the export.');
   const d = b.pre('Edit', { file_path: path.join(t.ben, 'server/api/checks.js'), old_string: 'a', new_string: 'b' });
   assert.ok(denied(d));

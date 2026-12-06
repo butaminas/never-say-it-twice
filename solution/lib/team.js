@@ -12,7 +12,11 @@
 // Layout: $CLAUDE_PLUGIN_DATA/teams/<id>/repo is the clone; <id> is a hash of the repo URL. In it:
 //   team.json            which project repos share this team memory ({ repos: { name: { match } } });
 //                        a match is a repo (github.com/acme/app, or its git URL) or a pattern
-//                        (github.com/acme/*: * is one path part, ** any number)
+//                        (github.com/acme/*: * is one path part, a final ** any number)
+//
+// Reading follows team.json: a project a team lists sees that team's rules. Writing needs the
+// person's yes once per project and team (nsit team connect), kept on this machine: a line a
+// teammate adds to team.json never sends this person's rules anywhere by itself.
 //   memories/<id>.md     one file per memory, the same format as solo, with `repo: <name>`
 import { spawnSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -86,55 +90,69 @@ export function manifest(dir) {
   const out = { version: 1, repos: {} };
   let m;
   try { m = JSON.parse(fs.readFileSync(path.join(dir, 'team.json'), 'utf8')); } catch { return out; }
-  if (!m || typeof m.repos !== 'object' || Array.isArray(m.repos)) return out;
-  for (const [name, r] of Object.entries(m.repos)) {
-    if (/^[a-z0-9._-]{1,40}$/.test(name) && r && Array.isArray(r.match)) out.repos[name] = { ...r, match: r.match.filter((x) => typeof x === 'string') };
+  if (!m || !m.repos || typeof m.repos !== 'object' || Array.isArray(m.repos)) return out;
+  for (const [name, r] of Object.entries(m.repos).slice(0, 1000)) {
+    if (/^[a-z0-9._-]{1,40}$/.test(name) && r && Array.isArray(r.match)) out.repos[name] = { ...r, match: r.match.filter((x) => typeof x === 'string' && x.length <= 200).slice(0, 50) };
   }
   return out;
 }
 
-// How well one match entry fits a project key: -1 not at all; an exact repo beats any pattern; a
-// pattern with more fixed text beats a looser one. The fitted part of a pattern names the repo.
+// How well one match entry fits a project key, or null. An exact repo beats any pattern; a pattern
+// with more fixed path parts beats a looser one. Patterns go part by part (no regex: team.json is
+// teammates' text): a fixed host and owner first, then fixed parts or *, and ** only last.
 export function fit(entry, key) {
-  if (typeof entry !== 'string' || !key) return null;
+  if (typeof entry !== 'string' || !key || entry.length > 200) return null;
   const e = entry.trim();
   if (!e) return null;
-  if (!e.includes('*')) return (e.startsWith('root:') ? e : normaliseRemote(e)) === key ? { score: 10000 } : null;
-  const pat = normaliseRemote(e.replace(/\*/g, '\u0000')).replace(/\u0000/g, '*');
-  const fixed = pat.replace(/\*/g, '').length;
-  if (!/^[^*/]+\/[^*/]+\//.test(pat)) return null; // a host and an owner first: "*", "github.com/*/*" would share everything
-  const re = new RegExp('^' + pat.split(/(\*\*|\*)/).map((p) => (p === '**' ? '(.+)' : p === '*' ? '([^/]+)' : p.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))).join('') + '$');
-  const m = re.exec(key);
-  if (!m) return null;
-  return { score: fixed, part: m.slice(1).join('/') };
+  if (!e.includes('*')) return (e.startsWith('root:') ? e : normaliseRemote(e)) === key ? { score: 10000, exact: true } : null;
+  const pat = (normaliseRemote(e.replace(/\*/g, '\u0000')) || '').replace(/\u0000/g, '*').split('/');
+  const parts = key.split('/');
+  if (pat.length < 3 || pat[0].includes('*') || pat[1].includes('*')) return null; // "*", "github.com/*/*": everything
+  let fixed = 0;
+  for (let i = 0; i < pat.length; i++) {
+    const p = pat[i];
+    if (p === '**') { if (i !== pat.length - 1 || parts.length <= i) return null; return { score: fixed }; }
+    if (i >= parts.length) return null;
+    if (p === '*') continue;
+    if (p.includes('*') || p !== parts[i]) return null;
+    fixed++;
+  }
+  return parts.length === pat.length ? { score: fixed } : null;
 }
 
-// The name this project has in the team (from team.json) and how well it fits, or null. A repo
-// matched by a pattern is named after the entry and its own part: "acme/app".
+// The name this project's rules carry in the team, and how well it fits, or null. An exact entry
+// names it (so several URLs of one repo share it); a pattern names it by its own origin, which no
+// edit of team.json changes. Its rules are found under either name.
 export function repoMatch(dir, key) {
   if (!key) return null;
   let best = null;
   for (const [name, r] of Object.entries(manifest(dir).repos)) {
     for (const e of r.match || []) {
       const f = fit(e, key);
-      if (f && (!best || f.score > best.score)) best = { name: f.part ? `${name}/${f.part.toLowerCase()}` : name, score: f.score };
+      if (f && (!best || f.score > best.score)) best = { name: f.exact ? name : key, score: f.score, exact: !!f.exact };
     }
   }
   return best;
 }
 export const repoName = (dir, key) => repoMatch(dir, key)?.name || null;
 
-// The team this project belongs to, of those cloned: the best fit; a tie goes to the team listed
-// first in the setting.
+// The team this project belongs to, of those cloned: the best fit; a tie goes to the URL that sorts
+// first, so every teammate picks the same one whatever order they listed them in. `others`: how
+// many more teams list it.
 function bestTeam(data, cfg, key) {
-  let best = null;
+  const found = [];
   for (const t of cfg.teams || []) {
-    const dir = clonePath(data, t);
-    if (!hasClone(dir)) continue;
-    const m = repoMatch(dir, key);
-    if (m && (!best || m.score > best.score)) best = { dir, name: m.name, score: m.score, url: t.url };
+    try {
+      const dir = clonePath(data, t);
+      if (!hasClone(dir)) continue;
+      const m = repoMatch(dir, key);
+      if (m) found.push({ dir, id: t.id, url: t.url, name: m.name, score: m.score, exact: m.exact, key });
+    } catch { /* one unreadable team never hides the others */ }
   }
-  return best;
+  if (!found.length) return null;
+  const norm = (u) => normaliseRemote(u) || u;
+  found.sort((a, b) => b.score - a.score || (norm(a.url) < norm(b.url) ? -1 : 1));
+  return { ...found[0], others: found.length - 1 };
 }
 
 // What openStore needs, from what is on disk (no git call, no network): null unless team mode is on,
@@ -143,7 +161,7 @@ export function teamFor(project, data, env = process.env) {
   const cfg = teamConfig(env);
   if (!cfg || cfg.error) return null;
   const b = bestTeam(data, cfg, repoKey(project));
-  return b ? { dir: b.dir, name: b.name, url: b.url } : null;
+  return b ? { dir: b.dir, id: b.id, name: b.name, names: [...new Set([b.name, b.key])], url: b.url } : null;
 }
 
 // --- git work in the clone (each under the team lock) --------------------------------------------
@@ -303,31 +321,45 @@ export function main(argv) {
   return 0;
 }
 
-// Session start: make sure each team's clone exists, then bring in what teammates pushed to the
-// team this project belongs to (every start), and to the others at most every ten minutes, to learn
-// that a teammate has listed this project since. Each wait is at most `timeout`; otherwise carry on
-// from the clone and sync in the background. Returns { error } (shown to the person), { name, dir }
-// when this project is shared, else {} (the session works as in solo mode).
+// Session start: bring in what teammates pushed to the team this project belongs to (every start),
+// and to the other teams at most every ten minutes, to learn that one has listed this project since.
+// Missing clones are made. All of it within about six seconds: what doesn't fit waits for the next
+// session, and a repo that failed is left alone for ten minutes. Returns { name, dir, id, url } when
+// a team lists this project, and { error } only then (an unlisted project works as in solo mode).
+const BUDGET_MS = 6000;
+const failedRecently = (data, t) => { try { return Date.now() - fs.statSync(path.join(teamRoot(data, t), 'failed')).mtimeMs < FETCH_AGE_MS; } catch { return false; } };
 export function startSession(data, project, cfg, { source = 'startup', timeout = 3000 } = {}) {
-  if (cfg.error) return { error: cfg.error };
+  if (cfg.error) return {};
   const key = repoKey(project);
+  if (!key) return {};
+  const start = Date.now();
   const errors = [];
   let mine = bestTeam(data, cfg, key);
-  for (const t of cfg.teams) {
-    const c = ensureClone(data, t, { timeout: 8000 });
-    if (c.error) { errors.push(`${t.url}: ${c.error}`); continue; }
-    if (!key) continue;
+  const order = [...cfg.teams].sort((a, b) => (mine && a.id === mine.id ? -1 : mine && b.id === mine.id ? 1 : 0));
+  for (const t of order) {
+    const left = BUDGET_MS - (Date.now() - start);
+    if (left < 1000) break;
+    const isMine = mine && mine.id === t.id;
+    if (!hasClone(clonePath(data, t))) {
+      if (failedRecently(data, t)) continue;
+      const c = ensureClone(data, t, { timeout: Math.min(5000, left) });
+      if (c.error) { writeChecked(path.join(teamRoot(data, t), 'failed'), `${new Date().toISOString()}\n`); errors.push(`${t.url}: ${c.error}`); continue; }
+    }
+    const dir = clonePath(data, t);
     let fresh = false;
-    try { fresh = Date.now() - fs.statSync(path.join(c.dir, '.git', 'FETCH_HEAD')).mtimeMs < FETCH_AGE_MS; } catch { /* never fetched */ }
-    if (mine && mine.dir === c.dir ? source === 'startup' || !fresh : !fresh) {
+    try { fresh = Date.now() - fs.statSync(path.join(dir, '.git', 'FETCH_HEAD')).mtimeMs < FETCH_AGE_MS; } catch { /* never fetched */ }
+    if (isMine ? source === 'startup' || !fresh : !fresh) {
       let r;
-      try { r = pull(c.dir, { timeout, wait: false }); } catch (e) { r = { error: e.message }; }
-      if (r.error || ahead(c.dir)) syncLater(c.dir);
+      try { r = pull(dir, { timeout: Math.min(timeout, left), wait: false }); } catch (e) { r = { error: e.message }; }
+      if (r.error && isMine) errors.push(`${t.url}: ${r.error}`);
+      if (r.error || ahead(dir)) syncLater(dir);
     }
   }
   mine = bestTeam(data, cfg, key);
-  const error = [errors.length ? `team memory unavailable (${errors.join('; ')}); this session uses what was last synced.` : '', cfg.warning || ''].filter(Boolean).join(' ');
-  return { ...(mine ? { name: mine.name, dir: mine.dir } : {}), ...(error ? { error } : {}) };
+  if (!mine) return {};
+  const mineErrors = errors.filter((e) => e.startsWith(`${mine.url}:`));
+  const error = [mineErrors.length ? `team memory unavailable (${mineErrors.join('; ')}); this session uses what was last synced.` : '', cfg.warning || ''].filter(Boolean).join(' ');
+  return { name: mine.name, dir: mine.dir, id: mine.id, url: mine.url, others: mine.others, ...(error ? { error } : {}) };
 }
 
 // Which configured team `nsit team connect --team x` means: its URL, or a part of it.
@@ -341,20 +373,26 @@ export function pickTeam(cfg, want) {
   return { error: `--team ${want} names ${loose.length ? 'more than one' : 'none'} of the team repos: ${cfg.teams.map((t) => t.url).join(', ')}` };
 }
 
-// `nsit team connect`: list this project in that team's team.json, so its kept rules are shared.
+// `nsit team connect`: the person's yes to sharing this project with a team. Adds it to that team's
+// team.json when it isn't listed there exactly yet. Returns the team ({ id, url, name }) to record
+// as accepted on this machine.
 export function connect(data, cfg, project, { name = null, team = null, envValues = [] } = {}) {
   const key = repoKey(project);
   if (!key) return { error: 'this project has no git history yet, so teammates could not recognise it. Commit once, then connect.' };
-  const already = bestTeam(data, cfg, key);
-  if (already) return { dir: already.dir, name: already.name, url: already.url, already: true };
-  const pick = pickTeam(cfg, team);
+  const best = bestTeam(data, cfg, key);
+  let pick;
+  if (team) pick = pickTeam(cfg, team);
+  else if (best) pick = { team: cfg.teams.find((t) => t.id === best.id) };
+  else pick = pickTeam(cfg, null);
   if (pick.error) return { error: pick.error };
-  const c = ensureClone(data, pick.team);
+  const t = pick.team;
+  if (best && best.id !== t.id && best.exact) return { error: `${best.url} already lists this project by name, and a listed repo wins over a pattern only, not over another listed repo. Remove it from that team.json first, or share it there: nsit team connect --team ${best.url}` };
+  const c = ensureClone(data, t);
   if (c.error) return { error: `can't reach the team repo: ${c.error}` };
   const p = pull(c.dir, { timeout: 10000, envValues });
   if (p.error) return { error: `can't fetch the team repo: ${p.error}` };
-  const have = repoName(c.dir, key);
-  if (have) return { dir: c.dir, name: have, url: pick.team.url, already: true };
+  const have = repoMatch(c.dir, key);
+  if (have && (have.exact || !best || best.id === t.id)) return { dir: c.dir, id: t.id, name: have.name, url: t.url, already: true };
   const m = manifest(c.dir);
   let n = String(name || key.split('/').pop() || 'project').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').slice(0, 40) || 'project';
   for (let i = 2; m.repos[n]; i++) n = `${n.replace(/-\d+$/, '')}-${i}`;
@@ -364,11 +402,11 @@ export function connect(data, cfg, project, { name = null, team = null, envValue
   const cm = commit(c.dir, `never-say-it-twice: share ${n}`, { envValues });
   if (cm.error) return { error: cm.error };
   const ps = push(c.dir, { envValues });
-  return { dir: c.dir, name: n, url: pick.team.url, pushed: !ps.error, pushError: ps.error };
+  return { dir: c.dir, id: t.id, name: n, url: t.url, pushed: !ps.error, pushError: ps.error };
 }
 
 // For `nsit team status`.
-export function describe(data, project, env = process.env) {
+export function describe(data, project, env = process.env, accepted = null) {
   const cfg = teamConfig(env);
   if (!cfg) return 'mode: solo (memories stay on this machine)';
   if (cfg.error) return `mode: team, not working: ${cfg.error}`;
@@ -384,8 +422,12 @@ export function describe(data, project, env = process.env) {
     try { last = fs.statSync(path.join(dir, '.git', 'FETCH_HEAD')).mtime.toISOString(); } catch { /* never */ }
     lines.push(`  clone: ${dir}`, `  last sync: ${last || 'never'}${n ? `, waiting to be pushed: ${n} commit(s)` : ''}`);
   }
-  lines.push(mine ? `this project: shared as "${mine.name}" with ${mine.url}; everyone with access to that repo reads its kept rules`
-    : `this project: not shared (memories stay on this machine; to share it: nsit team connect${cfg.teams.length > 1 ? ' --team <url>' : ''})`);
+  if (!mine) lines.push(`this project: not shared (memories stay on this machine; to share it: nsit team connect${cfg.teams.length > 1 ? ' --team <url>' : ''})`);
+  else {
+    lines.push(accepted === mine.id ? `this project: shared as "${mine.name}" with ${mine.url}; everyone with access to that repo reads its kept rules`
+      : `this project: listed by ${mine.url} as "${mine.name}"; its team's rules apply here, but what you record stays on this machine until you share it (nsit team connect)`);
+    if (mine.others) lines.push(`warning: ${mine.others} other team repo(s) list this project too; it uses ${mine.url}. Remove it from the others' team.json.`);
+  }
   return lines.join('\n');
 }
 

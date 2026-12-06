@@ -25,7 +25,7 @@ export function session(root, data = tmpdir(), extra = {}) {
   const env = { CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: root, CLAUDE_ENV_FILE: path.join(tmpdir(), 'env'), ...extra };
   const sid = crypto.randomUUID();
   const base = { session_id: sid, cwd: root, transcript_path: path.join(tmpdir(), 'projects/x', sid + '.jsonl') };
-  hook('SessionStart', { ...base, source: 'startup' }, env);
+  const first = hook('SessionStart', { ...base, source: 'startup' }, env);
   let pid;
   return {
     data, env, base,
@@ -33,6 +33,7 @@ export function session(root, data = tmpdir(), extra = {}) {
     pre(tool, input) { return hook('PreToolUse', { ...base, prompt_id: pid, tool_name: tool, tool_input: input }, env); },
     post(tool, input, response = {}) { return hook('PostToolUse', { ...base, prompt_id: pid, tool_name: tool, tool_input: input, tool_response: response }, env); },
     fail(command, error) { return hook('PostToolUseFailure', { ...base, prompt_id: pid, tool_name: 'Bash', tool_input: { command }, error }, env); },
+    first, // what the first SessionStart (made here) returned
     start() { return hook('SessionStart', { ...base, source: 'startup' }, env); },
     stop(active = false) { return hook('Stop', { ...base, prompt_id: pid, stop_hook_active: active }, env); },
     nsit(...args) {

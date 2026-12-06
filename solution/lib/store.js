@@ -141,6 +141,7 @@ export class Store {
   }
 
   write(meta, body = '') {
+    if (this.team && meta.audience === 'team' && !this.team.accepted) meta = { ...meta, audience: 'me' }; // not yet shared from this machine
     if (this.team && meta.audience === 'team') {
       const r = this.team.store.write({ ...meta, repo: this.team.name }, body);
       this.teamChanged(`add ${r.meta.kind} ${r.meta.id}`);
@@ -168,7 +169,7 @@ export class Store {
   teamRead(id) {
     if (!this.team) return null;
     const m = this.team.store.read(id);
-    return m && m.meta.repo === this.team.name ? sanitize(m, this.envValues) : null;
+    return m && this.team.names.includes(m.meta.repo) ? sanitize(m, this.envValues) : null;
   }
 
   read(id) {
@@ -181,7 +182,7 @@ export class Store {
   list({ status = 'active', kind = null } = {}) {
     const own = this.listOwn({ status, kind });
     if (!this.team) return own;
-    const shared = this.team.store.listOwn({ status, kind }).filter((m) => m.meta.repo === this.team.name).map((m) => sanitize(m, this.envValues)).filter(Boolean);
+    const shared = this.team.store.listOwn({ status, kind }).filter((m) => this.team.names.includes(m.meta.repo)).map((m) => sanitize(m, this.envValues)).filter(Boolean);
     return own.concat(shared).sort((a, b) => (a.meta.id < b.meta.id ? -1 : 1));
   }
 
@@ -356,7 +357,9 @@ export function openStore(project, { env = process.env, push = 'later' } = {}) {
   if (t) {
     const shared = new Store({ data, project, envValues, guardValues, memDir: path.join(t.dir, 'memories') });
     shared.shared = true;
-    store.team = { ...t, push, store: shared };
+    let accepted = false;
+    try { accepted = store.getState('team', {}).id === t.id; } catch { /* not yet */ }
+    store.team = { ...t, push, store: shared, accepted };
   }
   return store;
 }
