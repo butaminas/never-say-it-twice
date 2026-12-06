@@ -104,7 +104,7 @@ test('hooks: a strong cue arms the Stop backstop once; recording disarms it', ()
   assert.equal(s.stop(), null, 'once per prompt');
 
   s.prompt('From now on, tests sit next to the code they test.');
-  s.post('Edit', { file_path: path.join(root, 'CLAUDE.md') });
+  s.post('Edit', { file_path: path.join(root, 'CLAUDE.md'), old_string: 'x', new_string: '- Use fetch — Ana, 2026-12-06: audit' });
   assert.equal(s.stop(), null, 'recorded, so no block');
 
   assert.equal(s.prompt('Run the full test suite.'), null);

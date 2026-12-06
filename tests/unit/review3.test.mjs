@@ -164,3 +164,11 @@ test('a test failure hidden by a pipe (… | tail) still counts, and the fix tha
   t.post('Bash', { command: 'npm run build:ui && npm test' }, { stdout: 'ok' });
   assert.equal(t.stop(), null);
 });
+
+test('correcting a stale line in CLAUDE.md does not count as recording the remark made in the same turn', () => {
+  const root = project();
+  const s = session(root);
+  s.prompt('Rename the header. Also, just for today: don\'t touch package.json, I\'m upgrading dependencies on another branch.');
+  s.post('Edit', { file_path: path.join(root, 'CLAUDE.md'), old_string: 'Start the dev server with `npm run dev`.', new_string: 'Start the dev server with `npm run serve`.' });
+  assert.equal(s.stop()?.decision, 'block');
+});

@@ -8,7 +8,7 @@ import { teamConfig, startSession } from './team.js';
 import { openStore, writeEnvFile, dataRoot, readIdentity, writeIdentity, shortHash } from './store.js';
 import { knowledgeFiles, syncKnowledge } from './sweep.js';
 import { scopedFor, scopedText } from './scoped.js';
-import { cue, statements, touches, WHY } from './text.js';
+import { cue, statements, touches, WHY, PROV } from './text.js';
 import { provenanceLines, rel as relPath, classify } from './native.js';
 import { checkWrite, checkBash, isAutoMemory, NSIT_SAFE, WRITES_KNOWLEDGE } from './guards.js';
 import { bashWrites } from './rules.js';
@@ -223,7 +223,13 @@ const handlers = {
       if (isAutoMemory(abs, input.transcript_path)) recorded = true;
       else {
         const r = relPath(project.root, abs);
-        if (r && ['always', 'scoped', 'knowledge'].includes(classify(r, null)) && !/(^|\/)settings(\.local)?\.json$/.test(r)) { recorded = true; inProject = true; }
+        if (r && ['always', 'scoped', 'knowledge'].includes(classify(r, null)) && !/(^|\/)settings(\.local)?\.json$/.test(r)) {
+          // Recorded only when it adds a rule with who and when (what nsit place prints). Correcting a
+          // stale line is upkeep: a remark in the same turn still has to be recorded.
+          const added = [ti.new_string, ti.content, ...(Array.isArray(ti.edits) ? ti.edits.map((e) => e && e.new_string) : [])].filter((x) => typeof x === 'string').join('\n');
+          if (added.split('\n').some((l) => PROV.test(l))) recorded = true;
+          inProject = true;
+        }
         else edited = true;
       }
     } else if (tool === 'Bash') {

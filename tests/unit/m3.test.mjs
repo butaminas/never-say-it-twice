@@ -51,7 +51,7 @@ test('failed, then worked when run differently with no code change: a lesson is 
   s.prompt('Run just the health test.');
   s.fail('node --test server/health.test.js', 'Exit code 1\nrefusing to run');
   s.post('Bash', { command: 'APP_MODE=test node --test server/health.test.js' });
-  s.post('Edit', { file_path: path.join(root, 'CLAUDE.md') });
+  s.post('Edit', { file_path: path.join(root, 'CLAUDE.md'), old_string: 'x', new_string: '- Run health tests with APP_MODE=test — me, 2026-12-06: refuses otherwise' });
   assert.equal(s.stop(), null);
 
   // A command that is not found is not a lesson.
