@@ -73,7 +73,8 @@ test('team: a hold recorded by one teammate stops the other, with who and when; 
   assert.ok(!denied(b.pre('Edit', { file_path: path.join(t.ben, 'ui/src/styles.css'), old_string: 'a', new_string: 'b' })), "Ana's personal hold doesn't reach Ben");
   assert.match(b.nsit('list').stdout, /\[team\]/);
 
-  // Ben lifts it; Ana's next session no longer has it. Ana then ends it too, from a stale clone.
+  // Ben says yes to sharing, then lifts it; Ana's next session no longer has it. Ana then ends it too, from a stale clone.
+  assert.equal(b.nsit('team', 'connect').status, 0);
   const id = idOf(r.stdout);
   const e = b.nsit('end', id, '--why', 'Jonas sent the list');
   assert.equal(e.status, 0, e.stderr);
@@ -96,6 +97,7 @@ test('team: a block earned on one machine stops the command on the other; the ba
   const id = idOf(r.stdout);
 
   const b = session(t.ben, t.benData, t.team);
+  assert.equal(b.nsit('team', 'connect').status, 0); // Ben has said yes: his breach is shared
   b.prompt('The migrations are out of sync, fix it.');
   assert.ok(denied(b.pre('Bash', { command: 'npm run db:fresh' })), 'held back once (watched)');
   assert.ok(!denied(b.pre('Bash', { command: 'npm run db:fresh' })));

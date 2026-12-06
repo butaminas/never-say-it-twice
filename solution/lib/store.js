@@ -165,11 +165,18 @@ export class Store {
     });
   }
 
-  // A teammate's memory for this project, or null.
+  // A teammate's memory for this project, or null. On a machine that hasn't said yes to sharing this
+  // project, what this person changed in it (ended it, a breach) is kept here, over the team's copy.
+  teamOverlay(m) {
+    if (!m || this.team.accepted) return m;
+    let o = null;
+    try { o = this.getState('team-overlay', {})[m.meta.id]; } catch { /* none */ }
+    return o ? { ...m, meta: { ...m.meta, ...o }, local: true } : m;
+  }
   teamRead(id) {
     if (!this.team) return null;
     const m = this.team.store.read(id);
-    return m && this.team.names.includes(m.meta.repo) ? sanitize(m, this.envValues) : null;
+    return m && this.team.names.includes(m.meta.repo) ? this.teamOverlay(sanitize(m, this.envValues)) : null;
   }
 
   read(id) {
@@ -182,7 +189,7 @@ export class Store {
   list({ status = 'active', kind = null } = {}) {
     const own = this.listOwn({ status, kind });
     if (!this.team) return own;
-    const shared = this.team.store.listOwn({ status, kind }).filter((m) => this.team.names.includes(m.meta.repo)).map((m) => sanitize(m, this.envValues)).filter(Boolean);
+    const shared = this.team.store.listOwn({ status: null, kind }).filter((m) => this.team.names.includes(m.meta.repo)).map((m) => this.teamOverlay(sanitize(m, this.envValues))).filter((m) => m && (!status || m.meta.status === status));
     return own.concat(shared).sort((a, b) => (a.meta.id < b.meta.id ? -1 : 1));
   }
 
@@ -203,6 +210,11 @@ export class Store {
 
   update(id, patch) {
     if (this.team && !fs.existsSync(this.memoryFile(id)) && this.teamRead(id)) {
+      if (!this.team.accepted) { // not shared from this machine: the change stays here
+        const clean = this.cleanMeta(patch);
+        this.updateState('team-overlay', (cur) => { cur[id] = { ...(cur[id] || {}), ...clean }; });
+        return { ...this.teamRead(id), local: true };
+      }
       const r = this.team.store.update(id, patch);
       this.teamChanged(`${patch.status === 'ended' ? 'end' : 'update'} ${r.meta.kind} ${id}`);
       return { ...r, team: true };

@@ -208,7 +208,7 @@ const commands = {
     if (findSecrets(String(opt.why), { envValues: store.envValues }).length) throw new Refusal(3, 'nsit end: the reason holds what looks like a secret. Run it again without the value.');
     const by = opt.who ? resolveWho(opt.who, project.root) : whoami(project.root);
     const r = store.end(id, { by, why: opt.why });
-    out(`Ended ${id} (${cur.meta.kind}): "${cur.body.split('\n')[0]}". Reason: ${opt.why}.${r.team ? shareNote(store).replace('Shared with', 'Ended for') : ''}`);
+    out(`Ended ${id} (${cur.meta.kind}): "${cur.body.split('\n')[0]}". Reason: ${opt.why}.${r.team ? shareNote(store).replace('Shared with', 'Ended for') : r.local ? ' Ended on this machine only: this project isn\'t shared from here, so the team still has it (to share: nsit team connect).' : ''}`);
     markTurn(store, { recorded: true });
     return 0;
   },
@@ -255,7 +255,7 @@ const commands = {
       const r = connect(dataRoot(), cfg, project, { name: typeof opt.name === 'string' ? opt.name : null, team: typeof opt.team === 'string' ? opt.team : null, envValues: store.envValues });
       if (r.error) throw new Refusal(1, `nsit team connect: ${r.error}`);
       store.setState('team', { id: r.id, url: r.url, name: r.name, at: new Date().toISOString() });
-      out(`This project is now shared as "${r.name}" with ${r.url}${r.already ? ' (that team already listed it; from now on this machine shares too)' : ''}. Holds, task and moment rules and blocks recorded from now on are shared${r.pushed ? '' : ` (the push failed: ${r.pushError}; it is retried at the next session start)`}. To share one recorded earlier: nsit move <id> --to team. Everyone with access to that team repo reads them, also people who can't open this project's own repo.`);
+      out(`This project is now shared as "${r.name}" with ${r.url}${r.already ? ' (that team already listed it; from now on this machine shares too)' : ''}. Holds, task and moment rules and blocks recorded from now on are shared${r.already || r.pushed ? '' : ` (the push failed: ${r.pushError}; it is retried at the next session start)`}. To share one recorded earlier: nsit move <id> --to team. Everyone with access to that team repo reads them, also people who can't open this project's own repo.`);
       return 0;
     }
     throw new Refusal(2, 'nsit team: status or connect');

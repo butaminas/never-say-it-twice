@@ -74,6 +74,7 @@ test('teams: a pattern covers an org, an exact entry in another team wins, an un
   const c = web.nsit('team', 'connect');
   assert.equal(c.status, 0, c.stderr);
   assert.match(c.stdout, new RegExp(`shared as "example.invalid/acme/web" with ${esc(org)} \\(that team already listed it`));
+  assert.doesNotMatch(c.stdout, /push failed/);
   assert.match(ctxOf(web.start()), /team mode: holds/);
   const w = hold(web, 'Nobody changes server/api in web', 'server/api/**');
   assert.equal(w.status, 0, w.stderr);
@@ -85,6 +86,7 @@ test('teams: a pattern covers an org, an exact entry in another team wins, an un
   const sc = shop.nsit('team', 'connect');
   assert.equal(sc.status, 0, sc.stderr);
   assert.match(sc.stdout, new RegExp(`shared as "shop" with ${esc(shopTeam)}`));
+  assert.doesNotMatch(shop.nsit('team', 'status').stdout, /other team repo/, 'a looser pattern elsewhere is not a tie');
   assert.equal(hold(shop, 'Nobody changes server/api in shop', 'server/api/**').status, 0);
   shop.prompt('Change the export.');
   assert.ok(denied(shop.pre('Edit', { file_path: path.join(shopRoot, 'server/api/checks.js'), old_string: 'a', new_string: 'b' })), "shop's own hold applies");
@@ -169,4 +171,61 @@ test('teams: patterns go part by part, need a host and an owner, and stay fast; 
   assert.doesNotMatch(cfg.url, /secret-value/);
   assert.match(teamConfig({ NSIT_MODE: 'team', NSIT_TEAM_REPO: bad }).error, /team mode is off/);
   assert.equal(teamConfig({ NSIT_MODE: 'team', NSIT_TEAM_REPO: 'a.invalid:x/m.git a.invalid:x/m.git' }).teams.length, 1);
+});
+
+test('teams (review 2): a machine that has not said yes changes team rules only for itself; setup errors are said; connect keeps team.json as written', () => {
+  const team = teamRepo({ shop: { match: ['example.invalid/acme/shop'] }, odd: { match: ['x'.repeat(250)], note: 'kept' } });
+  const raw = JSON.parse(execFileSync('git', ['--git-dir', team, 'show', 'main:team.json']).toString());
+  raw.extra = { anything: true }; raw.repos['Bad Name'] = { match: ['example.invalid/acme/bad'] };
+  setTeam(team, JSON.stringify(raw));
+  const env = { NSIT_MODE: 'team', NSIT_TEAM_REPO: team };
+
+  // Ana says yes and records a hold and a watched block.
+  const anaRoot = at('https://example.invalid/acme/shop.git');
+  const ana = session(anaRoot, tmpdir(), env);
+  assert.equal(ana.nsit('team', 'connect').status, 0);
+  const h = hold(ana, 'Nobody changes server/api', 'server/api/**');
+  const hid = h.stdout.match(/\b(\d{8}-[0-9a-f]{6})\b/)[1];
+  assert.equal(ana.nsit('remember', '--kind', 'block', '--text', 'Never wipe the database', '--who', 'me', '--why', 'y', '--run', 'npm run db:fresh', '--written', 'README.md').status, 0);
+  const commits = () => execFileSync('git', ['--git-dir', team, 'rev-list', '--count', 'main']).toString().trim();
+  const before = commits();
+
+  // Ben's machine: listed, no yes. Ending the hold and breaking the block change nothing in the team repo.
+  const benRoot = at('https://example.invalid/acme/shop.git');
+  const ben = session(benRoot, tmpdir(), env);
+  ben.prompt('Change the export.');
+  assert.ok(denied(ben.pre('Edit', { file_path: path.join(benRoot, 'server/api/x.js'), old_string: 'a', new_string: 'b' })), "Ana's hold applies to Ben");
+  const e = ben.nsit('end', hid, '--why', 'Jonas sent the list');
+  assert.equal(e.status, 0, e.stderr);
+  assert.match(e.stdout, /Ended on this machine only/);
+  ben.prompt('Change the export.');
+  assert.ok(!denied(ben.pre('Edit', { file_path: path.join(benRoot, 'server/api/x.js'), old_string: 'a', new_string: 'b' })), 'ended for Ben');
+  ben.prompt('Reset the database.');
+  ben.pre('Bash', { command: 'npm run db:fresh' });
+  ben.post('Bash', { command: 'npm run db:fresh' }, { stdout: 'done' });
+  ben.prompt('Reset it again.');
+  assert.ok(denied(ben.pre('Bash', { command: 'npm run db:fresh' })), 'the block went active for Ben');
+  assert.equal(commits(), before, 'nothing of Ben reached the team repo');
+  ana.start();
+  ana.prompt('Change the export.');
+  assert.ok(denied(ana.pre('Edit', { file_path: path.join(anaRoot, 'server/api/x.js'), old_string: 'a', new_string: 'b' })), 'still active for Ana');
+
+  // Connect keeps what this version doesn't read.
+  const other = session(at('https://example.invalid/acme/tool.git'), tmpdir(), env);
+  assert.equal(other.nsit('team', 'connect').status, 0);
+  const after = JSON.parse(execFileSync('git', ['--git-dir', team, 'show', 'main:team.json']).toString());
+  assert.deepEqual(after.extra, { anything: true });
+  assert.equal(after.repos.odd.note, 'kept');
+  assert.equal(after.repos.odd.match[0].length, 250);
+  assert.ok(after.repos['Bad Name']);
+  assert.ok(after.repos.tool);
+  assert.doesNotMatch(other.nsit('team', 'status').stdout, /other team repo/);
+
+  // Setup errors are said, in any project: no URL; a repo that can't be cloned.
+  const solo = at('https://example.invalid/someone/x.git');
+  assert.match(session(solo, tmpdir(), { NSIT_MODE: 'team' }).first?.systemMessage || '', /no team repo is set/);
+  const missing = path.join(tmpdir(), 'nope.git');
+  const s = session(solo, tmpdir(), { NSIT_MODE: 'team', NSIT_TEAM_REPO: missing });
+  assert.match(s.first?.systemMessage || '', /can't clone team repo/);
+  assert.match(s.nsit('team', 'status').stdout, /clone: failed/);
 });

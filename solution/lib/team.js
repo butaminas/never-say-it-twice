@@ -152,7 +152,7 @@ function bestTeam(data, cfg, key) {
   if (!found.length) return null;
   const norm = (u) => normaliseRemote(u) || u;
   found.sort((a, b) => b.score - a.score || (norm(a.url) < norm(b.url) ? -1 : 1));
-  return { ...found[0], others: found.length - 1 };
+  return { ...found[0], others: found.filter((f) => f.score === found[0].score).length - 1 };
 }
 
 // What openStore needs, from what is on disk (no git call, no network): null unless team mode is on,
@@ -328,12 +328,13 @@ export function main(argv) {
 // a team lists this project, and { error } only then (an unlisted project works as in solo mode).
 const BUDGET_MS = 6000;
 const failedRecently = (data, t) => { try { return Date.now() - fs.statSync(path.join(teamRoot(data, t), 'failed')).mtimeMs < FETCH_AGE_MS; } catch { return false; } };
+const failedWhy = (data, t) => { try { return fs.readFileSync(path.join(teamRoot(data, t), 'failed'), 'utf8').split('\n')[1] || 'unknown'; } catch { return null; } };
 export function startSession(data, project, cfg, { source = 'startup', timeout = 3000 } = {}) {
-  if (cfg.error) return {};
+  if (cfg.error) return { error: cfg.error };
   const key = repoKey(project);
-  if (!key) return {};
+  if (!key) return cfg.warning ? { error: cfg.warning } : {};
   const start = Date.now();
-  const errors = [];
+  const errors = [], cloneErrors = [];
   let mine = bestTeam(data, cfg, key);
   const order = [...cfg.teams].sort((a, b) => (mine && a.id === mine.id ? -1 : mine && b.id === mine.id ? 1 : 0));
   for (const t of order) {
@@ -341,9 +342,10 @@ export function startSession(data, project, cfg, { source = 'startup', timeout =
     if (left < 1000) break;
     const isMine = mine && mine.id === t.id;
     if (!hasClone(clonePath(data, t))) {
-      if (failedRecently(data, t)) continue;
+      // A team repo that can't be cloned is the person's own setting going wrong: said in every project.
+      if (failedRecently(data, t)) { cloneErrors.push(`${t.url}: ${failedWhy(data, t)}`); continue; }
       const c = ensureClone(data, t, { timeout: Math.min(5000, left) });
-      if (c.error) { writeChecked(path.join(teamRoot(data, t), 'failed'), `${new Date().toISOString()}\n`); errors.push(`${t.url}: ${c.error}`); continue; }
+      if (c.error) { writeChecked(path.join(teamRoot(data, t), 'failed'), `${new Date().toISOString()}\n${c.error}\n`); cloneErrors.push(`${t.url}: ${c.error}`); continue; }
     }
     const dir = clonePath(data, t);
     let fresh = false;
@@ -356,10 +358,13 @@ export function startSession(data, project, cfg, { source = 'startup', timeout =
     }
   }
   mine = bestTeam(data, cfg, key);
-  if (!mine) return {};
-  const mineErrors = errors.filter((e) => e.startsWith(`${mine.url}:`));
-  const error = [mineErrors.length ? `team memory unavailable (${mineErrors.join('; ')}); this session uses what was last synced.` : '', cfg.warning || ''].filter(Boolean).join(' ');
-  return { name: mine.name, dir: mine.dir, id: mine.id, url: mine.url, others: mine.others, ...(error ? { error } : {}) };
+  const mineErrors = mine ? errors.filter((e) => e.startsWith(`${mine.url}:`)) : [];
+  const error = [
+    cloneErrors.length ? `can't clone team repo ${cloneErrors.join('; ')}; check the URL and your access (tried again in ten minutes).` : '',
+    mineErrors.length ? `team memory unavailable (${mineErrors.join('; ')}); this session uses what was last synced.` : '',
+    cfg.warning || '',
+  ].filter(Boolean).join(' ');
+  return { ...(mine ? { name: mine.name, dir: mine.dir, id: mine.id, url: mine.url, others: mine.others } : {}), ...(error ? { error } : {}) };
 }
 
 // Which configured team `nsit team connect --team x` means: its URL, or a part of it.
@@ -393,12 +398,16 @@ export function connect(data, cfg, project, { name = null, team = null, envValue
   if (p.error) return { error: `can't fetch the team repo: ${p.error}` };
   const have = repoMatch(c.dir, key);
   if (have && (have.exact || !best || best.id === t.id)) return { dir: c.dir, id: t.id, name: have.name, url: t.url, already: true };
-  const m = manifest(c.dir);
+  // Add the one entry to team.json as the team wrote it: what this version doesn't read is kept.
+  let raw = {};
+  try { raw = JSON.parse(fs.readFileSync(path.join(c.dir, 'team.json'), 'utf8')); } catch { /* none yet */ }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) raw = {};
+  if (!raw.repos || typeof raw.repos !== 'object' || Array.isArray(raw.repos)) raw.repos = {};
   let n = String(name || key.split('/').pop() || 'project').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').slice(0, 40) || 'project';
-  for (let i = 2; m.repos[n]; i++) n = `${n.replace(/-\d+$/, '')}-${i}`;
-  m.version = 1;
-  m.repos[n] = { match: [key] };
-  writeChecked(path.join(c.dir, 'team.json'), JSON.stringify(m, null, 2) + '\n', envValues);
+  for (let i = 2; Object.hasOwn(raw.repos, n); i++) n = `${n.replace(/-\d+$/, '')}-${i}`;
+  raw.version = raw.version || 1;
+  raw.repos[n] = { match: [key] };
+  writeChecked(path.join(c.dir, 'team.json'), JSON.stringify(raw, null, 2) + '\n', envValues);
   const cm = commit(c.dir, `never-say-it-twice: share ${n}`, { envValues });
   if (cm.error) return { error: cm.error };
   const ps = push(c.dir, { envValues });
@@ -416,7 +425,7 @@ export function describe(data, project, env = process.env, accepted = null) {
   for (const t of cfg.teams) {
     const dir = clonePath(data, t);
     lines.push(`team repo: ${t.url}`);
-    if (!hasClone(dir)) { lines.push('  clone: not made yet (it is made at the next session start)'); continue; }
+    if (!hasClone(dir)) { const f = failedWhy(data, t); lines.push(f ? `  clone: failed (${f}); tried again at a session start after ten minutes` : '  clone: not made yet (it is made at the next session start)'); continue; }
     const n = ahead(dir);
     let last = null;
     try { last = fs.statSync(path.join(dir, '.git', 'FETCH_HEAD')).mtime.toISOString(); } catch { /* never */ }
