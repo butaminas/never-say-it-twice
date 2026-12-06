@@ -456,9 +456,9 @@ export function describe(data, project, env = process.env, accepted = null) {
 // Team memories are teammates' text. Before it reaches Claude: a file whose fields don't have the
 // shapes the plugin writes is left out (it could otherwise break the checks); hidden characters and
 // HTML comments are stripped; a value from this machine's .env is shown as [removed].
-const KINDS = new Set(['hold', 'task', 'moment', 'block']);
+const KINDS = new Set(['hold', 'task', 'moment', 'block', 'note']);
 const LISTS = ['paths', 'run', 'decided_by'];
-const TEXTS = ['id', 'status', 'kind', 'until', 'branch', 'into', 'base', 'branch_tip', 'last_day', 'task', 'also', 'trigger', 'before', 'state', 'said_at', 'recorded_at', 'recorded_by', 'why', 'repo', 'audience', 'written', 'ended_at', 'ended_by', 'ended_why', 'active_since'];
+const TEXTS = ['id', 'status', 'kind', 'until', 'branch', 'into', 'base', 'branch_tip', 'last_day', 'task', 'also', 'trigger', 'before', 'state', 'about', 'said_at', 'recorded_at', 'recorded_by', 'why', 'repo', 'audience', 'written', 'ended_at', 'ended_by', 'ended_why', 'active_since'];
 const HIDDEN = /<!--[\s\S]*?-->|[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g;
 export function sanitize(m, envValues = []) {
   const meta = m.meta || {};

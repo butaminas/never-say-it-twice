@@ -5,7 +5,7 @@ import path from 'node:path';
 import { attribution } from './render.js';
 import { whoami } from './project.js';
 import { shortHash } from './store.js';
-import { conditionMet, holdFor, bashWrites, triggerIndex, chainedBefore, runsCommand, taskMatches, runsBlocked, hitsPath, leaves, canonical } from './rules.js';
+import { conditionMet, holdFor, bashWrites, triggerIndex, chainedBefore, runsCommand, taskMatches, runsBlocked, hitsPath, leaves, canonical, noteMatches } from './rules.js';
 import { rel as relPath } from './native.js';
 import { tokens, statements } from './text.js';
 import { commands } from './shell.js';
@@ -29,7 +29,8 @@ export function refresh(store, root, now = new Date()) {
     out[m.meta.kind].push(m);
   }
   if (!store.readOnly) {
-    try { store.setHot(out.hold.length > 0); } catch { /* optional */ }
+    // hot: file reads go through Node (a hold to check, or a team note a read can bring up).
+    try { store.setHot(out.hold.length > 0 || store.notes().length > 0); } catch { /* optional */ }
     const live = Object.fromEntries(Object.entries(cache).filter(([id]) => out.hold.some((h) => h.meta.id === id)));
     if (JSON.stringify(live) !== before) { try { store.setState('branches', live); } catch { /* next time */ } }
   }
@@ -54,6 +55,20 @@ export function checkHoldWrite({ rules, root, cwd, file }) {
   const r = relPath(root, path.resolve(cwd || root, file));
   const h = holdFor(rules.hold, r);
   return h ? denyOut(holdNote(h, root, r)) : null;
+}
+
+// Team notes whose topic this prompt, file or command touches, each once per session. They go to
+// Claude, to shape the work, not to the person.
+export function noteLines({ notes, root, subject, told = [] }) {
+  const due = (notes || []).filter((m) => !told.includes(m.meta.id) && noteMatches(subject, m.meta.about));
+  if (!due.length) return { text: '', ids: [] };
+  const me = whoami(root);
+  const names = new Set(due.map((m) => m.meta.repo).filter(Boolean));
+  const lines = due.map((m) => `- ${m.meta.repo ? `from ${m.meta.repo}: ` : ''}"${m.body.split('\n')[0]}" — ${attribution(m.meta, { me })}${m.meta.why ? `: ${m.meta.why}` : ''}`);
+  return {
+    ids: due.map((m) => m.meta.id),
+    text: `${P}the team keeps ${due.length > 1 ? 'these notes' : 'this note'} about what you are working on${names.size ? ' (recorded in a related repo of the team)' : ''}:\n${lines.join('\n')}\nIt is a fact about the system this code is part of. Let it shape what you build here, without being asked (for example handle the case it describes), and tell the person in one line how it did. Don't record it again.`,
+  };
 }
 
 export function checkHoldRead({ rules, root, cwd, file }) {

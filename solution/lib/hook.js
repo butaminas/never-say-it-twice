@@ -14,7 +14,7 @@ import { provenanceLines, rel as relPath, classify } from './native.js';
 import { checkWrite, checkBash, isAutoMemory, NSIT_SAFE, WRITES_KNOWLEDGE } from './guards.js';
 import { bashWrites } from './rules.js';
 import { staleLines, removalLine, noteFailure, noteEdit, noteSuccess, maskedFailure, LESSON_LINE } from './learn.js';
-import { refresh, checkHoldWrite, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping, checkBlock, blockBookkeeping, asksUnblock, UNBLOCK_LINE, contextOut } from './enforce.js';
+import { refresh, checkHoldWrite, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping, checkBlock, blockBookkeeping, asksUnblock, UNBLOCK_LINE, contextOut, noteLines } from './enforce.js';
 
 const P = 'never-say-it-twice: ';
 // A shell write that changes the project's code (a sed -i fix), not its setup (npm install writing a
@@ -27,7 +27,7 @@ const WHY_LINE = `${P}recorded rules in this project carry who said them, the da
 const STOP_LINE = `${P}the last message read like something meant to outlast this task (a decision, convention, hold, deadline or correction), and nothing was recorded in this turn. If it should last, record it now with the never-say-it-twice:remember skill; don't ask first. A remark that holds for a time ("just for today", "until Friday", "until X is merged") outlasts this task: record it as a hold with that end. If it is already recorded as it stands, or it only concerned this task, say so in one line.`;
 const stopPlaced = (file) => `${P}nsit place named a file and a line (${file}), but that edit was not made in this turn. Make it now, exactly as printed, or say in one line why not.`;
 const listedLine = (url) => `${P}team mode: the team repo ${url} lists this project, so its teammates' rules apply here, but the person hasn't shared this project from this machine: what is recorded stays here (--audience team is refused). If they ask to share it: nsit team connect.`;
-const TEAM_LINE = `${P}team mode: holds, task and moment rules and blocks recorded with nsit remember are shared with the team. A rule that is only the person's own (\"just for me\") gets --audience me. "Share that with the team": nsit move <id> --to team; "keep that just for me": nsit move <id> --to me. A teammate's rule is theirs: name them when it applies.`;
+const TEAM_LINE = `${P}team mode: holds, task and moment rules and blocks recorded with nsit remember are shared with the team. A rule that is only the person's own (\"just for me\") gets --audience me. "Share that with the team": nsit move <id> --to team; "keep that just for me": nsit move <id> --to me. A teammate's rule is theirs: name them when it applies. The team's other repos (the UI of this API, the API of this UI, the servers they run on) never load this project's files: when the person states something they must account for ("sessions are short, the UI should warn before logging out", "the test server has 1 GB of RAM"), record it as a team note instead of a CLAUDE.md line, with the topics someone working there would touch: nsit remember --kind note --about '<login, logout, user session>' …`;
 const SECRET_LINE = `${P}this message holds what looks like a password, key or token. Whatever you record from it must leave the value out: tell the person the value isn't kept, and record the rest only if it still says something useful without it.`;
 const YES = /^\s*(?:yes|yep|yeah|ok|okay|sure|go ahead|do it|please do|sounds good)\b/i;
 
@@ -37,6 +37,19 @@ const turnOf = (session, input) => {
 };
 
 function ctxOut(event, text) { return { hookSpecificOutput: { hookEventName: event, additionalContext: text } }; }
+
+// Team notes due for this prompt, file or command; marked as told for the session.
+function dueNotes(store, root, sid, subject) {
+  try {
+    const notes = store.notes();
+    if (!notes.length || !subject) return '';
+    const told = sid ? store.getSession(sid).notes || [] : [];
+    const r = noteLines({ notes, root, subject, told });
+    if (r.ids.length && sid && !store.readOnly) store.updateSession(sid, (cur) => { cur.notes = [...new Set([...(cur.notes || []), ...r.ids])]; });
+    return r.text;
+  } catch { return ''; }
+}
+const relSubject = (root, cwd, file) => { if (!file) return ''; const abs = path.resolve(cwd || root, String(file)); return relPath(root, abs) || path.basename(abs); };
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -149,6 +162,8 @@ const handlers = {
         try { store.updateSession(sid, (cur) => { cur.told = [...new Set([...(cur.told || []), ...r.told])]; }); } catch { /* optional */ }
       }
     }
+    const notes = dueNotes(store, project.root, sid, prompt);
+    if (notes) lines.push(notes);
     if (touched) lines.push(touchLine(touched));
     else if (level !== 'none') lines.push(CUE_LINE);
     if (level !== 'none' && findSecrets(prompt, { envValues: store.envValues, kinds: ['env', 'shape', 'said'] }).length) lines.push(SECRET_LINE);
@@ -174,7 +189,13 @@ const handlers = {
     try { rules = refresh(store, project.root); } catch { /* the secret checks still run */ }
     const root = project.root;
     const turnKey = turnOf(session, input).p || 'none';
-    if (tool === 'Read') return checkHoldRead({ rules, root, cwd: ctx.cwd, file: ti.file_path });
+    const sid = input.session_id;
+    if (tool === 'Read') {
+      const h = checkHoldRead({ rules, root, cwd: ctx.cwd, file: ti.file_path });
+      if (h) return h;
+      const n = dueNotes(store, root, sid, relSubject(root, ctx.cwd, ti.file_path));
+      return n ? contextOut('PreToolUse', n) : null;
+    }
     if (tool === 'Bash') {
       const command = String(ti.command || '');
       const d = checkBash({ command, envValues: store.guardValues, data });
@@ -190,14 +211,17 @@ const handlers = {
       for (const r of [checkMoment({ rules, root, command, session, turnKey }), checkTaskTrigger({ rules, root, command, session })]) {
         if (r) { remember(r.keys); return r.out; }
       }
+      const texts = [];
       try {
         const due = scopedFor(command, { root, cwd: ctx.cwd, told: session.scoped || [] });
         if (due.length) {
           if (input.session_id && !store.readOnly) store.updateSession(input.session_id, (cur) => { cur.scoped = [...new Set([...(cur.scoped || []), ...due.map((r) => r.file)])]; });
-          return contextOut('PreToolUse', scopedText(due));
+          texts.push(scopedText(due));
         }
       } catch { /* optional */ }
-      return null;
+      const n = dueNotes(store, root, sid, command);
+      if (n) texts.push(n);
+      return texts.length ? contextOut('PreToolUse', texts.join('\n')) : null;
     }
     if (!['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool)) return null;
     // A kept rule that can't be read must never switch off the checks below it.
@@ -212,7 +236,9 @@ const handlers = {
       transcriptPath: input.transcript_path, turn: turnOf(session, input), refused: session.refused || [],
     });
     remember(res.keys);
-    return res.out;
+    if (res.out) return res.out;
+    const n = dueNotes(store, root, sid, relSubject(root, ctx.cwd, ti.file_path || ti.notebook_path));
+    return n ? contextOut('PreToolUse', n) : null;
   },
 
   PostToolUse(ctx) {

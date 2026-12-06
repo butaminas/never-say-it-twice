@@ -20,6 +20,7 @@ If it only matters for the task at hand, or it is already recorded as it stands,
 | Only for one kind of task | `task` | "every hotfix also gets a changelog line" |
 | Only at one moment | `moment` | "run the linter before any commit" |
 | A rule you broke, and the person objects ("again?!", "don't do that again") | `block` | "never wipe the local database, even when I ask" |
+| Team mode only: a fact the team's other repos must account for | `note` | "sessions are short now; the UI should warn before logging out" |
 
 ## 2. Lasting kinds (decision, convention, lesson): ask where it goes, then make the edit
 
@@ -57,7 +58,15 @@ nsit remember --kind moment --text '…' --who '…' --why '…' --before '<comm
 Don't also write these to `CLAUDE.md`: there they would never end and would load everywhere.
 When the person lifts a hold or drops a rule: `nsit end <id> --why '…'` (`nsit list` shows the ids).
 
-When the person asks to share this project's memory with their team: `nsit team connect` (`--team <url>` when `nsit team status` lists several team repos). If they say this repo belongs with another one (its UI and its API), add `--join <that project's name in nsit team status>`: the two then share one memory. Tell them everyone with access to that team repo will read its rules.
+When the person asks to share this project's memory with their team: `nsit team connect` (`--team <url>` when `nsit team status` lists several team repos). Tell them everyone with access to that team repo will read its rules.
+
+## Team note (team mode only): what the team's other repos must account for
+
+```
+nsit remember --kind note --text '<the fact, their words>' --who '…' --why '…' --about '<topics, comma-separated, as someone in the other repo would name them: login, logout, user session>'
+```
+
+It comes up, for you, in every repo the team lists when a prompt, file or command touches a topic. Record it instead of a `CLAUDE.md` line, not as well.
 
 ## 4. A rule that got broken (block): the plugin stops it next time
 

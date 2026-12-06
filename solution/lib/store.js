@@ -193,6 +193,16 @@ export class Store {
     return own.concat(shared).sort((a, b) => (a.meta.id < b.meta.id ? -1 : 1));
   }
 
+  // Team notes for this project: its own, and those recorded in every other repo its team lists
+  // (the repos of one team are related: a UI and its API, the servers they run on).
+  notes() {
+    const own = this.list({ kind: 'note' });
+    if (!this.team) return own;
+    const others = this.team.store.listOwn({ status: null, kind: 'note' }).filter((m) => !this.team.names.includes(m.meta.repo))
+      .map((m) => this.teamOverlay(sanitize(m, this.envValues))).filter((m) => m && m.meta.status === 'active');
+    return own.concat(others);
+  }
+
   listOwn({ status = 'active', kind = null } = {}) {
     let names;
     try { names = fs.readdirSync(this.memDir).filter((f) => f.endsWith('.md')); } catch { return []; }

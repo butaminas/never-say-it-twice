@@ -10,7 +10,7 @@ import { place, resolveWho, resolveWhen, Refusal } from './place.js';
 import { provenanceLines } from './native.js';
 import { findSecrets, envNamesIn } from './secrets.js';
 import { PROV, rulePart, normLine } from './text.js';
-import { parseUntil, conditionMet, taskWords } from './rules.js';
+import { parseUntil, conditionMet, taskWords, noteTopics } from './rules.js';
 import { commands as shellCommands } from './shell.js';
 import { canonical, tooBroad } from './rules.js';
 import { teamConfig, connect, describe, push as teamPush } from './team.js';
@@ -27,10 +27,11 @@ const HELP = `nsit: project memory for Claude Code (never-say-it-twice)
 
   nsit place --kind decision|convention|lesson --text '…' --who '…' [--when '…'] --why '…' --where <folder>|all
       Where a lasting rule goes and the exact line to write. Writes nothing itself.
-  nsit remember --kind hold|task|moment --text '…' --who '…' [--when '…'] --why '…'
+  nsit remember --kind hold|task|moment|note --text '…' --who '…' [--when '…'] --why '…'
       hold:   --until '<what ends it>' --paths '<glob>[,<glob>]'
       task:   --task '<the kind of task, in the words people use>' [--trigger '<command>[,<command>]']
       moment: --before '<command>' --run '<the command that must run first>'
+      note:   --about '<topics, comma-separated>'  team mode: a fact the team's other repos must account for
       Keeps a rule that ends or applies only at one moment. The plugin brings it up by itself.
   nsit end <id> --why '…'        a kept rule no longer applies
   nsit list [--all] [--kind k]    what is recorded (--all includes ended ones)
@@ -89,6 +90,7 @@ const KEPT = {
   hold: { need: ['until', 'paths'], msg: "nsit remember: a hold needs --until '<what ends it: a branch merged, a date, a file that appears>' and --paths '<what it covers>'" },
   task: { need: ['task'], msg: 'nsit remember: a task rule needs --task \'<the kind of task it is for, e.g. "cutting a version">\'' },
   moment: { need: ['before', 'run'], msg: 'nsit remember: a moment rule needs --before \'<the command it comes before, e.g. "git commit">\' and --run \'<the command that must run first>\'' },
+  note: { need: ['about'], msg: "nsit remember: a team note needs --about '<the topics that bring it up in the other repos, comma-separated, in the words someone working there would use: login, logout, user session>'" },
   block: { need: [], msg: "nsit remember: a block needs --run '<every command that breaks the rule, comma-separated, as the project spells them (package scripts too)>' and/or --paths '<the files it protects>'" },
 };
 const list = (v) => String(v).split(',').map((x) => x.trim().replace(/^\.\//, '')).filter(Boolean);
@@ -118,7 +120,9 @@ const commands = {
     const store = openStore(project, { push: 'none' });
     const kind = opt.kind;
     if (['decision', 'convention', 'lesson'].includes(kind)) throw new Refusal(2, `nsit remember: --kind ${kind} lives in the project's files. Use: nsit place --kind ${kind} …`);
-    if (!KEPT[kind]) throw new Refusal(2, 'nsit remember: --kind must be hold, task, moment or block. For a decision, convention or lesson use: nsit place');
+    if (!KEPT[kind]) throw new Refusal(2, 'nsit remember: --kind must be hold, task, moment, block or note. For a decision, convention or lesson use: nsit place');
+    if (kind === 'note' && !store.team) throw new Refusal(2, "nsit remember: a team note reaches the other repos of a team, and this project isn't in one (team mode is off, or no team.json lists it). A decision for this project goes to its files: nsit place --kind decision …");
+    if (kind === 'note' && !store.team.accepted) throw new Refusal(2, `nsit remember: a team note is shared with every repo ${store.team.url} lists, and this project isn't shared from this machine yet. Ask the person; if they want it shared, run nsit team connect, then this again. Otherwise record it for this project only: nsit place --kind decision …`);
     if (!opt.text || opt.text === true) throw new Refusal(2, "nsit remember: add --text '<the rule in one sentence, in the person's words>'");
     if (!opt.who || opt.who === true) throw new Refusal(2, "nsit remember: add --who '<who said it>' (me = the person you are talking to)");
     if (!opt.why || opt.why === true) throw new Refusal(2, "nsit remember: add --why '<the reason they gave>', or --why none if they gave none");
@@ -130,7 +134,7 @@ const commands = {
     if (all) throw new Refusal(2, `nsit remember: --paths '${all}' covers every file, so it would stop all work. A ${kind} covers the folders or files it is about; a habit or preference ("keep commits small") is not a ${kind}: if it lasts, it is a convention (nsit place), and if it is only for today, record nothing.`);
     const said = resolveWhen(opt.when ?? 'today');
     if (!said) throw new Refusal(2, `nsit remember: --when '${opt.when}' is not a day I can resolve. Use today, yesterday, 'N days ago', a weekday name, or YYYY-MM-DD.`);
-    const fields = [opt.text, opt.who, opt.why, opt.until, opt.paths, opt.task, opt.also, opt.before, opt.run, opt.trigger, opt.written].filter((x) => typeof x === 'string');
+    const fields = [opt.text, opt.who, opt.why, opt.until, opt.paths, opt.task, opt.also, opt.before, opt.run, opt.trigger, opt.written, opt.about].filter((x) => typeof x === 'string');
     if (findSecrets(fields.join('\n'), { envValues: store.envValues }).length) {
       const names = envNamesIn(fields.join('\n'), store.envValues);
       throw new Refusal(3, `nsit remember: the text holds what looks like a secret (${names.length ? `the value of ${names.join(', ')} from .env` : 'a password, key or token'}). Memories never hold a secret. Tell the person that value can't be kept. If the rule still says something useful without it, run this again with the value left out (name it instead, e.g. \"the staging DB password\"); if it doesn't, record nothing. Either way, say in one line what was saved and what wasn't.`);
@@ -159,6 +163,13 @@ const commands = {
       meta.task = opt.task;
       if (typeof opt.trigger === 'string') meta.trigger = opt.trigger;
       if (typeof opt.also === 'string') meta.also = opt.also;
+    }
+    if (kind === 'note') {
+      const topics = noteTopics(opt.about);
+      if (!topics.length) throw new Refusal(2, `nsit remember: --about '${opt.about}' has only everyday words (user, server, test, page…), so it would come up in every session. Name the topics as specifically as someone working on them would: --about 'login, logout, user session' or 'horizon, queue workers'.`);
+      meta.about = topics.join(', ');
+      if (opt.audience === 'me') throw new Refusal(2, 'nsit remember: a team note is for the team; for yourself, record nothing or a decision in this project (nsit place).');
+      ends = ` It comes up, for Claude, in every repo the team lists when the work touches: ${meta.about}.`;
     }
     if (kind === 'moment') {
       const prog = shellCommands(String(opt.before))[0]?.argv[0] || '';
@@ -265,6 +276,8 @@ const commands = {
     const project = projectHere();
     const store = openStore(project, { push: 'none' });
     const items = store.list({ status: opt.all ? null : 'active', kind: typeof opt.kind === 'string' ? opt.kind : null });
+    // Team notes from the team's other repos (active ones), after this project's own.
+    if (!opt.kind || opt.kind === 'note') { try { const have = new Set(items.map((m) => m.meta.id)); items.push(...store.notes().filter((m) => !have.has(m.meta.id))); } catch { /* none */ } }
     const native = opt.kind ? [] : provenanceLines(project.root);
     if (!items.length && !native.length) { out('No memories recorded for this project.'); return 0; }
     const me = whoami(project.root);
@@ -272,6 +285,7 @@ const commands = {
       const extra = meta.kind === 'hold' ? ` until: ${meta.until}; covers ${(meta.paths || []).join(', ')}`
         : meta.kind === 'task' ? ` for: ${meta.task}`
         : meta.kind === 'moment' ? ` before: ${meta.before}`
+        : meta.kind === 'note' ? ` about: ${meta.about}${meta.repo ? `; from ${meta.repo}` : ''}`
         : meta.kind === 'block' ? ` ${meta.state === 'active' ? 'blocks' : 'watches'}: ${[...(meta.run || []), ...(meta.paths || [])].join(', ')}` : '';
       const who = store.team ? (meta.audience === 'team' ? '  [team]' : '  [just you]') : '';
       out(`${meta.id}  ${meta.kind}${meta.status === 'ended' ? ' (ended)' : ''}${who}  ${attribution(meta, { me })}${extra}\n  ${body.split('\n')[0]}`);

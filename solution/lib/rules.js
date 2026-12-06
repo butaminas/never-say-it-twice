@@ -476,6 +476,22 @@ export function taskWords(text) {
 
 // Does the person's prompt name the kind of task a task rule is for? Every word of the task (or of
 // one of its other wordings, --also) must be in the prompt; "hot fix" also matches "hotfix".
+// A team note's topics (--about 'auth, login, user session'): the phrases that bring it up. A phrase
+// of only everyday words ("user", "server", "test") would come up in every session: left out.
+const BROAD = new Set(['user', 'users', 'server', 'servers', 'test', 'tests', 'testing', 'app', 'api', 'data', 'code', 'file', 'files', 'page', 'pages', 'config', 'change', 'fix', 'update', 'feature', 'project', 'repo', 'service', 'frontend', 'backend', 'front', 'back', 'end', 'ui', 'side']);
+export function noteTopics(about) {
+  const broad = new Set([...BROAD].flatMap((w) => taskWords(w)));
+  return String(about || '').split(',').map((p) => p.trim()).filter((p) => p && taskWords(p).some((w) => !broad.has(w)));
+}
+// Does a prompt, a file path or a command touch one of a note's topics? Paths are split into words
+// first (resources/js/pages/auth/LoginForm.vue → auth, login, form).
+export function noteMatches(subject, about) {
+  const topics = noteTopics(about);
+  if (!topics.length || !subject) return false;
+  const words = String(subject).replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+  return taskMatches(words, topics[0], topics.slice(1).join(','));
+}
+
 export function taskMatches(prompt, task, also = '') {
   const words = String(prompt).toLowerCase().replace(/[`'’]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
   const have = new Set(words.map(stem));
