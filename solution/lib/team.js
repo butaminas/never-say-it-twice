@@ -135,6 +135,11 @@ export function repoMatch(dir, key) {
   return best;
 }
 export const repoName = (dir, key) => repoMatch(dir, key)?.name || null;
+// The other projects a team lists (for telling Claude which repos a team note reaches).
+export function otherProjects(dir, names = []) {
+  try { return Object.keys(manifest(dir).repos).filter((n) => !names.includes(n)).slice(0, 12); } catch { return []; }
+}
+export const noteHint = (others) => `The team's other repos (${others.join(', ')}) never load this project's files. When something said here is a fact they must account for (a limit, a contract, a behaviour their code has to handle), record it as a team note, not as a line in this project's files: nsit remember --kind note --text '…' --who '…' --why '…' --about '<topics someone working there would touch>'.`;
 
 // The team this project belongs to, of those cloned: the best fit; a tie goes to the URL that sorts
 // first, so every teammate picks the same one whatever order they listed them in. `others`: how

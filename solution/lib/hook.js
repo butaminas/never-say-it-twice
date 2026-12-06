@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { identify } from './project.js';
 import { findSecrets } from './secrets.js';
-import { teamConfig, startSession } from './team.js';
+import { teamConfig, startSession, otherProjects } from './team.js';
 import { openStore, writeEnvFile, dataRoot, readIdentity, writeIdentity, shortHash } from './store.js';
 import { knowledgeFiles, syncKnowledge } from './sweep.js';
 import { scopedFor, scopedText } from './scoped.js';
@@ -107,9 +107,10 @@ const handlers = {
     if (shared && shared.error && ctx.input.source === 'startup') out.systemMessage = `never-say-it-twice: ${shared.error}`;
     const lines = [staleLines(project.root)];
     if (shared && shared.name && store.team) {
-      if (store.team.accepted) lines.push(TEAM_LINE);
+      const others = otherProjects(store.team.dir, store.team.names);
+      if (store.team.accepted) lines.push(TEAM_LINE + (others.length ? ` The team's other repos: ${others.join(', ')}.` : ''));
       else {
-        lines.push(listedLine(shared.url));
+        lines.push(listedLine(shared.url) + (others.length ? ` The team also lists ${others.join(', ')}: once this project is shared, a fact said here that those repos must account for is recorded as a team note (nsit remember --kind note), not in this project's files.` : ''));
         // Tell the person once per team: a teammate's team.json line brings its rules here.
         try {
           const seen = store.getState('team-seen', {});

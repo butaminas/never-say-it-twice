@@ -122,7 +122,7 @@ Nothing stored holds a command's output, a file's contents or a `.env` value. Me
 
 ## 👥 Team mode (optional)
 
-Off by default: until you turn it on, nothing leaves your machine. When on, the rules the plugin keeps (holds, task and moment rules, blocks) are shared through a git repo you own, so a hold Ana records stops Ben's Claude too, with her name and the date.
+Off by default: until you turn it on, nothing leaves your machine. When on, the rules the plugin keeps (holds, task and moment rules, blocks) are shared through a git repo you own, so a hold Ana records stops Ben's Claude too, with her name and the date. And the repos the team lists know about each other: a fact said in one (the API, the DevOps repo) steers Claude when it works on the same topic in another (the UI, the back end).
 
 ```mermaid
 flowchart LR
@@ -142,12 +142,28 @@ flowchart LR
 
 ```json
 { "version": 1, "repos": {
-    "shop":  { "match": ["github.com/acme/shop-ui", "github.com/acme/shop-api"] },
-    "acme":  { "match": ["github.com/acme/*"] } } }
+    "web":  { "match": ["github.com/acme/web"] },
+    "api":  { "match": ["github.com/acme/api"] },
+    "ops":  { "match": ["github.com/acme/ops"] } } }
 ```
 
-- **One project, several repos:** `shop` lists its UI and its API, so the two share one memory: a hold recorded while working on the UI also stops Claude in the API. From the second repo, `nsit team connect --join shop` adds it for you. Paths in rules are relative to each repo, so a hold on `api/checkout/**` applies wherever that path exists. Lines in `CLAUDE.md` stay in the repo they were written in.
-- **Patterns:** `*` is one whole path part, a final `**` any number. A pattern must name the host and owner (`github.com/acme/*`, not `github.com/*/*`).
+- **Patterns:** `"match": ["github.com/acme/*"]` covers every repo of the org. `*` is one whole path part, a final `**` any number. A pattern must name the host and owner (`github.com/acme/*`, not `github.com/*/*`).
+
+### Notes across repos
+
+Every repo a team lists is treated as part of one system. When you say something in one repo that the others must account for, Claude records it as a **team note**, with the topics that bring it up:
+
+```mermaid
+flowchart LR
+    api["<b>api</b> repo<br/><i>We cut sessions to 15 minutes;<br/>the UI should warn before logout.</i>"] -- "team note<br/>about: login, logout, session" --> repo[("Team repo")]
+    ops["<b>ops</b> repo<br/><i>The testing server has 1 GB of RAM;<br/>Horizon there must fit.</i>"] -- "team note<br/>about: horizon, queue workers" --> repo
+    repo -- "prompt, file or command<br/>touches the topic" --> web["<b>web</b>: Claude edits the login page<br/>and adds the logout warning"]
+    repo --> api2["<b>api</b>: Claude edits config/horizon.php<br/>and keeps it within 1 GB"]
+```
+
+- **It steers Claude, not just you:** the note goes into Claude's context, with where it came from, who said it, when and why, and Claude is told to let it shape the work and say how.
+- **It comes up when it matters:** when your prompt names a topic, or Claude reads, edits or runs something whose path or command does (`LoginForm.vue`, `config/horizon.php`, `php artisan horizon:status`). Once per session; never in unrelated work or in projects the team doesn't list.
+- **Holds and blocks stay per project:** their paths only mean something in the repo they were recorded in. (To make two repos one project, holds and blocks included, list both under one entry; `nsit team connect --join <project>` does that.)
 
 <details>
 <summary><b>Several teams, unrelated projects</b></summary>
@@ -167,7 +183,7 @@ Put several URLs in **Team memory repos**, separated by spaces, one per team (a 
 <details>
 <summary><b>What is shared, and the details</b></summary>
 
-- **What is shared:** holds, task and moment rules and blocks, as `memories/<id>.md` in the team repo, with who said it, who recorded it, when and why. A personal or one-day remark ("just for me", "today I…") stays on your machine. Lasting decisions go to `CLAUDE.md` or `.claude/rules/`, which reach the team when you commit them.
+- **What is shared:** holds, task and moment rules, blocks and team notes, as `memories/<id>.md` in the team repo, with who said it, who recorded it, when and why. A personal or one-day remark ("just for me", "today I…") stays on your machine. Lasting decisions go to `CLAUDE.md` or `.claude/rules/`, which reach the team when you commit them.
 - **Moving one:** "share that with the team" or "keep that just for me" (`nsit move <id> --to team|me`). Keeping one just for you ends it in the team repo.
 - **Blocks are shared:** a block earned on one machine stops the command on every teammate's. Anyone can lift it, in their own words, for everyone. A block must name the command with its arguments: a bare `git` or `npm` is refused.
 - **Trust:** anyone with push access can add, end or lift a rule; there is no review step. Teammates' text is shown to Claude as a labelled rule with its author, with hidden characters and HTML comments stripped. A file that doesn't have the shape the plugin writes is ignored. A block never covers every file, a bare program or the plugin's own `nsit`.

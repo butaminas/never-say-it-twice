@@ -13,7 +13,7 @@ import { PROV, rulePart, normLine } from './text.js';
 import { parseUntil, conditionMet, taskWords, noteTopics } from './rules.js';
 import { commands as shellCommands } from './shell.js';
 import { canonical, tooBroad } from './rules.js';
-import { teamConfig, connect, describe, push as teamPush } from './team.js';
+import { teamConfig, connect, describe, push as teamPush, otherProjects, noteHint } from './team.js';
 
 // A program name that resolves: a path to a file, or a name found on PATH.
 function onPath(prog) {
@@ -110,7 +110,14 @@ const commands = {
     const project = projectHere();
     const store = openStore(project, { push: 'none' });
     const r = place(opt, { root: project.root, envValues: store.guardValues });
-    out(r.text);
+    let hint = '';
+    if (store.team) {
+      const others = otherProjects(store.team.dir, store.team.names);
+      if (others.length) hint = store.team.accepted
+        ? `\nTeam mode: ${noteHint(others)} If it is one, run that instead of the edit above; if it only concerns this repo, make the edit.`
+        : `\nTeam mode: ${store.team.url} also lists ${others.join(', ')}. If this is something those repos must account for, the person has to share this project first (nsit team connect, with their yes); then record it as a team note (nsit remember --kind note) instead of the edit above.`;
+    }
+    out(r.text + hint);
     markTurn(store, { placed: r.target, placed_line: shortHash(normLine(r.line)) });
     return 0;
   },
@@ -266,7 +273,8 @@ const commands = {
       const r = connect(dataRoot(), cfg, project, { name: typeof opt.name === 'string' ? opt.name : null, join: typeof opt.join === 'string' ? opt.join : null, team: typeof opt.team === 'string' ? opt.team : null, envValues: store.envValues });
       if (r.error) throw new Refusal(1, `nsit team connect: ${r.error}`);
       store.setState('team', { id: r.id, url: r.url, name: r.name, at: new Date().toISOString() });
-      out(`This project is now shared as "${r.name}" with ${r.url}${r.already ? ' (that team already listed it; from now on this machine shares too)' : ''}. Holds, task and moment rules and blocks recorded from now on are shared${r.already || r.pushed ? '' : ` (the push failed: ${r.pushError}; it is retried at the next session start)`}. To share one recorded earlier: nsit move <id> --to team. Everyone with access to that team repo reads them, also people who can't open this project's own repo.`);
+      const others = otherProjects(r.dir, [r.name]);
+      out(`This project is now shared as "${r.name}" with ${r.url}${r.already ? ' (that team already listed it; from now on this machine shares too)' : ''}. Holds, task and moment rules and blocks recorded from now on are shared${r.already || r.pushed ? '' : ` (the push failed: ${r.pushError}; it is retried at the next session start)`}. To share one recorded earlier: nsit move <id> --to team. Everyone with access to that team repo reads them, also people who can't open this project's own repo.${others.length ? ` ${noteHint(others)}` : ''}`);
       return 0;
     }
     throw new Refusal(2, 'nsit team: status or connect');

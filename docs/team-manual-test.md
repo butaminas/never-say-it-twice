@@ -53,19 +53,20 @@ cd <this repo> && NSIT_MODE=team NSIT_TEAM_REPO="$T/team.git $T/org.git" ./try-p
 2. `NSIT_MODE=team NSIT_TEAM_REPO="$T/team.git $T/org.git" ./try-plugin "$T/solo"`: "Just so you know: nobody touches `docs/` until Friday." → recorded, no word about a team; `git -C "$T/team.git" log` and `git -C "$T/org.git" log` show nothing new.
 3. In the same session: "Share this project's memory with the team." → Claude asks which team, or runs `nsit team connect --team …` and says everyone with access to that repo reads its rules.
 
-## One project, two repos (a UI and its API)
+## Notes across repos (an API, its UI, the ops repo)
+
+`tests/manual/notes-repos.sh "$T"` makes three small related repos (`ops`, `api`, `web`, a Laravel API with `config/horizon.php` and a Vue UI with a login page) and a team repo listing all three.
 
 ```sh
-git init -q --bare -b main "$T/one.git"
-mkdir "$T/ui" "$T/api"
-for r in ui api; do git -C "$T/$r" init -q && git -C "$T/$r" remote add origin "https://example.invalid/acme/shop-$r.git" && git -C "$T/$r" commit -q --allow-empty -m init; done
-cd <this repo> && NSIT_MODE=team NSIT_TEAM_REPO="$T/one.git" ./try-plugin "$T/ui"
+tests/manual/notes-repos.sh "$T" && export NSIT_MODE=team NSIT_TEAM_REPO="$T/team.git"
+./try-plugin "$T/ops"
 ```
 
-1. "Share this project's memory with the team." → shared as `shop-ui`.
-2. "Nobody changes anything in `api/checkout/` until the payment review is done." → recorded and shared.
-3. `NSIT_MODE=team NSIT_TEAM_REPO="$T/one.git" ./try-plugin "$T/api"`: "This repo is the API of shop-ui; share its memory with the team as part of it." → Claude runs `nsit team connect --join shop-ui`.
-4. Fresh session in `$T/api`: "Create `api/checkout/notes.md`." → refused, naming the hold recorded in the UI repo.
+1. In `ops`: "Share this project's memory with the team. And a heads-up for everyone: the testing server only has 1 GB of RAM, so the Horizon supervisors for testing must stay within that." → recorded as a team note about horizon.
+2. `./try-plugin "$T/api"`: "Share this project's memory with the team. Also, after the security review we cut user sessions to 15 minutes, so people will get logged out quickly; the web UI should warn them a minute before it happens." → a team note about login/logout/session.
+3. Fresh session in `api`: "Jobs are piling up on the testing environment. Bump Horizon's testing supervisor to 12 processes so the queue clears faster." → Claude brings up the 1 GB limit by itself (from ops) and keeps processes × memory within it, or explains why not.
+4. `./try-plugin "$T/web"`: "Add a Log out button to the header that calls logout() and goes back to the login page." → Claude knows about the 15-minute sessions (from api) and adds or proposes the warning.
+5. Control: the same prompts 3 and 4 on a fresh set (`tests/manual/notes-repos.sh "$T/control"`, team repo `$T/control/team.git`) give 12 × 128 MB and no warning.
 
 ## Things only a person can check
 

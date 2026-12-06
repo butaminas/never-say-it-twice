@@ -89,6 +89,7 @@ test('notes: an unlisted project never sees them; recording needs team mode and 
 
 test('notes: topic matching', () => {
   assert.deepEqual(noteTopics('user, login, test page, Horizon'), ['login', 'Horizon']);
+  assert.deepEqual(noteTopics('horizon, memory, queue workers, web UI'), ['horizon', 'queue workers']);
   assert.ok(noteMatches('resources/js/pages/auth/LoginForm.vue', 'login'));
   assert.ok(noteMatches('config/horizon.php', 'horizon, queue workers'));
   assert.ok(noteMatches('Scale the queue workers up', 'horizon, queue workers'));

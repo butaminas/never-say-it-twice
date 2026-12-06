@@ -478,7 +478,7 @@ export function taskWords(text) {
 // one of its other wordings, --also) must be in the prompt; "hot fix" also matches "hotfix".
 // A team note's topics (--about 'auth, login, user session'): the phrases that bring it up. A phrase
 // of only everyday words ("user", "server", "test") would come up in every session: left out.
-const BROAD = new Set(['user', 'users', 'server', 'servers', 'test', 'tests', 'testing', 'app', 'api', 'data', 'code', 'file', 'files', 'page', 'pages', 'config', 'change', 'fix', 'update', 'feature', 'project', 'repo', 'service', 'frontend', 'backend', 'front', 'back', 'end', 'ui', 'side']);
+const BROAD = new Set(['user', 'users', 'server', 'servers', 'test', 'tests', 'testing', 'app', 'api', 'data', 'code', 'file', 'files', 'page', 'pages', 'config', 'change', 'fix', 'update', 'feature', 'project', 'repo', 'service', 'frontend', 'backend', 'front', 'back', 'end', 'ui', 'side', 'web', 'memory', 'process', 'processes', 'performance', 'cache', 'database', 'db', 'queue', 'job', 'jobs', 'error', 'errors', 'log', 'logs', 'request', 'requests', 'response', 'model', 'models', 'component', 'components', 'environment', 'env']);
 export function noteTopics(about) {
   const broad = new Set([...BROAD].flatMap((w) => taskWords(w)));
   return String(about || '').split(',').map((p) => p.trim()).filter((p) => p && taskWords(p).some((w) => !broad.has(w)));
