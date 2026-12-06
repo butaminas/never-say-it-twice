@@ -97,6 +97,8 @@ const handlers = {
     let shared = null;
     if (team) { try { shared = startSession(data, project, team, { source: ctx.input.source }); } catch (e) { shared = { error: `team memory unavailable (${e.message}).` }; } }
     const store = openStore(project, { env: ctx.env });
+    // Once per session: check every memory file, so one edited by hand is picked up.
+    store.deep = true; if (store.team) store.team.store.deep = true;
     try { store.saveProject(); } catch { /* a locked or read-only store must not stop the session */ }
     if (ctx.input.source === 'startup') { try { store.pruneSessions(); } catch { /* next time */ } }
     if (ctx.input.session_id) { try { store.updateSession(ctx.input.session_id, (cur) => { cur.started = cur.started || Date.now(); }); } catch { /* optional */ } }

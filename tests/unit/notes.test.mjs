@@ -97,3 +97,16 @@ test('notes: topic matching', () => {
   assert.ok(!noteMatches('src/pages/Songs.vue', 'login, logout, user session'));
   assert.ok(!noteMatches('Add a user to the seed data', 'login, logout, user session'));
 });
+
+test('notes: a busy topic brings up the newest three, and says how many more there are', () => {
+  const team = teamRepo({ api: { match: ['example.invalid/acme/api'] }, web: { match: ['example.invalid/acme/web'] } });
+  const env = { NSIT_MODE: 'team', NSIT_TEAM_REPO: team };
+  const api = session(at('https://example.invalid/acme/api.git'), tmpdir(), env);
+  assert.equal(api.nsit('team', 'connect').status, 0);
+  for (let i = 1; i <= 6; i++) assert.equal(note(api, `Login fact number ${i}`, 'login').status, 0);
+  const web = session(at('https://example.invalid/acme/web.git'), tmpdir(), env);
+  const c = ctxOf(web.prompt('Fix the login page.')) || '';
+  assert.equal((c.match(/Login fact number/g) || []).length, 3);
+  assert.match(c, /Login fact number 6/);
+  assert.match(c, /3 older note\(s\) on the same topic/);
+});

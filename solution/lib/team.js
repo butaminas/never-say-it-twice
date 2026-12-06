@@ -316,8 +316,29 @@ export function syncLater(dir) {
   } catch { /* retried at the next session start */ }
 }
 
-// Entry for `entry.cjs sync <dir>`.
+// A team repo too big to clone within the session start's few seconds (years of memories, a slow
+// link) is cloned in the background instead, once at a time, for the next session.
+export function cloneLater(data, t) {
+  const mark = path.join(teamRoot(data, t), 'cloning');
+  try { if (Date.now() - fs.statSync(mark).mtimeMs < 10 * 60 * 1000) return; } catch { /* none */ }
+  try {
+    writeChecked(mark, `${new Date().toISOString()}\n`);
+    const child = spawn(process.execPath, [path.join(HERE, 'entry.cjs'), 'sync', '--clone', data, t.url, t.id], { detached: true, stdio: 'ignore', env: process.env });
+    child.unref();
+  } catch { /* retried at the next session start */ }
+}
+
+// Entry for `entry.cjs sync <dir>` (and `sync --clone <data> <url> <id>`).
 export function main(argv) {
+  if (argv[0] === '--clone') {
+    const [, data, url, id] = argv;
+    if (!data || !url || !id) return 0;
+    const t = { url, id };
+    const c = ensureClone(data, t, { timeout: 10 * 60 * 1000 });
+    removeDir(path.join(teamRoot(data, t), 'cloning'));
+    if (c.error) { try { writeChecked(path.join(teamRoot(data, t), 'failed'), `${new Date().toISOString()}\n${c.error}\n`); } catch { /* none */ } }
+    return 0;
+  }
   const dir = argv[0];
   if (!dir || !hasClone(dir)) return 0;
   try { commit(dir, 'never-say-it-twice: pending changes'); } catch { /* next time */ }
@@ -339,7 +360,7 @@ export function startSession(data, project, cfg, { source = 'startup', timeout =
   const key = repoKey(project);
   if (!key) return cfg.warning ? { error: cfg.warning } : {};
   const start = Date.now();
-  const errors = [], cloneErrors = [];
+  const errors = [], cloneErrors = [], pending = [];
   let mine = bestTeam(data, cfg, key);
   const order = [...cfg.teams].sort((a, b) => (mine && a.id === mine.id ? -1 : mine && b.id === mine.id ? 1 : 0));
   for (const t of order) {
@@ -350,6 +371,7 @@ export function startSession(data, project, cfg, { source = 'startup', timeout =
       // A team repo that can't be cloned is the person's own setting going wrong: said in every project.
       if (failedRecently(data, t)) { cloneErrors.push(`${t.url}: ${failedWhy(data, t)}`); continue; }
       const c = ensureClone(data, t, { timeout: Math.min(5000, left) });
+      if (c.error === 'timed out') { cloneLater(data, t); pending.push(t.url); continue; }
       if (c.error) { writeChecked(path.join(teamRoot(data, t), 'failed'), `${new Date().toISOString()}\n${c.error}\n`); cloneErrors.push(`${t.url}: ${c.error}`); continue; }
     }
     const dir = clonePath(data, t);
@@ -365,6 +387,7 @@ export function startSession(data, project, cfg, { source = 'startup', timeout =
   mine = bestTeam(data, cfg, key);
   const mineErrors = mine ? errors.filter((e) => e.startsWith(`${mine.url}:`)) : [];
   const error = [
+    pending.length ? `the first copy of ${pending.join(', ')} is being made in the background (a big team repo); team memory comes with the next session.` : '',
     cloneErrors.length ? `can't clone team repo ${cloneErrors.join('; ')}; check the URL and your access (tried again in ten minutes).` : '',
     mineErrors.length ? `team memory unavailable (${mineErrors.join('; ')}); this session uses what was last synced.` : '',
     cfg.warning || '',

@@ -106,6 +106,7 @@ The plugin itself edits instruction and memory files (these, Claude's auto memor
 | `projects/<key>/sessions/<id>.json` | Per-session bookkeeping: hashes of what this turn did | 3 days |
 | `projects/<key>/sessions/<id>.lines.json` | Hashes of the lines in your instruction files at each turn's start, so your lines are told from Claude's. Hashes only, no text. | 3 days |
 | `projects/<key>/state/` | Small per-project state: the last branch-merge check per hold, team consent, local changes to team rules | While needed |
+| `projects/<key>/cache/` | An index of the parsed memories (one for the active ones, one for all), so hooks don't reread thousands of files. Never written if it would hold a secret. | Rebuilt when memories change |
 | `hot/<key>` | An empty marker: this project has an active hold (lets file reads skip Node otherwise) | While a hold is active |
 | `cache/`, `node-path` | Project identity cache; the Node path that worked | Until removed |
 | `teams/<id>/repo/` | Team mode only: a clone of each team repo | Until removed |
@@ -196,6 +197,21 @@ Put several URLs in **Team memory repos**, separated by spaces, one per team (a 
 
 </details>
 
+## Scale
+
+Measured with `tests/bench/scale.mjs`: a team repo after years of use, 40 projects, most memories ended.
+
+| Memories | Each tool call / prompt | Later session start | Context for a matching topic | Team repo on disk |
+|---|---|---|---|---|
+| 0 | 0.12 s | 0.3 s | 0 | 0.1 MB |
+| 1,000 | 0.13–0.2 s | 0.3 s | ~200 tokens | 4 MB |
+| 5,000 | 0.14–0.26 s | 0.4 s | ~200 tokens | 21 MB |
+| 20,000 | 0.17 s | 0.7 s | ~200 tokens | 83 MB |
+
+- **Time:** hooks read an index of the active memories, not every file. The first hook after a change rebuilds it once (about 1 s at 20,000). A first clone too big for the session start's few seconds is made in the background, for the next session.
+- **Context:** the plugin adds nothing to unrelated work. A matching topic brings the newest 3 notes and says how many older ones there are; "anything on hold?" lists at most 12 rules and 5 recently ended. So the context stays flat however many memories pile up.
+- **What does grow:** `CLAUDE.md`, which Claude Code loads in full every session. The plugin keeps it to one line per decision and replaces lines instead of adding, but it never deletes a decision that's still true. Ended memories also stay in the team repo; removing old ones (git keeps them in history) isn't built yet.
+
 ## For developers
 
 - `solution/hooks/hooks.json`: hooks on SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure and Stop, all through `hooks/run.sh` → `lib/hook.js`.
@@ -210,6 +226,7 @@ Plain JavaScript, no dependencies, no build step.
 - `node --test tests/unit/*.test.mjs`: unit and end-to-end hook tests, no model.
 - `tests/run-all.sh --plugin on|off`: headless Claude sessions through the six jobs on a small fixture project. Each scenario is written to fail without the plugin; `--plugin off` checks that.
 - `tests/node-matrix.sh`: the unit tests on Node 22.0 through 26.
+- `node tests/bench/scale.mjs`: hook time and context size with thousands of memories (see [Scale](#scale)).
 - [`docs/manual-testing.md`](docs/manual-testing.md): an hour-long hands-on run through every job on real projects.
 
 ## Licence

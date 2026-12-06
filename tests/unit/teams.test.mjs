@@ -260,3 +260,14 @@ test('teams: connect --join puts a second repo into an existing project, so the 
   const raw = JSON.parse(execFileSync('git', ['--git-dir', team, 'show', 'main:team.json']).toString());
   assert.deepEqual(raw.repos['shop-ui'].match, ['example.invalid/acme/shop-ui', 'example.invalid/acme/shop-api']);
 });
+
+test('teams: a team repo too big to clone at session start is cloned in the background for the next one', async () => {
+  const { cloneLater, main } = await import('../../solution/lib/team.js');
+  const team = teamRepo({ shop: { match: ['example.invalid/acme/shop'] } });
+  const data = tmpdir();
+  const id = 'bigrepo00001';
+  assert.equal(main(['--clone', data, team, id]), 0);
+  assert.ok(fs.existsSync(path.join(data, 'teams', id, 'repo', '.git')), 'cloned');
+  assert.ok(!fs.existsSync(path.join(data, 'teams', id, 'cloning')));
+  assert.equal(typeof cloneLater, 'function');
+});

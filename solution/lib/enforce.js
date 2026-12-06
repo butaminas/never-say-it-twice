@@ -5,7 +5,7 @@ import path from 'node:path';
 import { attribution } from './render.js';
 import { whoami } from './project.js';
 import { shortHash } from './store.js';
-import { conditionMet, holdFor, bashWrites, triggerIndex, chainedBefore, runsCommand, taskMatches, runsBlocked, hitsPath, leaves, canonical, noteMatches } from './rules.js';
+import { conditionMet, holdFor, bashWrites, triggerIndex, chainedBefore, runsCommand, taskMatches, runsBlocked, hitsPath, leaves, canonical, noteMatches, subjectWords } from './rules.js';
 import { rel as relPath } from './native.js';
 import { tokens, statements } from './text.js';
 import { commands } from './shell.js';
@@ -57,17 +57,25 @@ export function checkHoldWrite({ rules, root, cwd, file }) {
   return h ? denyOut(holdNote(h, root, r)) : null;
 }
 
+const NOTES_SHOWN = 3;
+const TASKS_SHOWN = 4;
+
 // Team notes whose topic this prompt, file or command touches, each once per session. They go to
 // Claude, to shape the work, not to the person.
 export function noteLines({ notes, root, subject, told = [] }) {
-  const due = (notes || []).filter((m) => !told.includes(m.meta.id) && noteMatches(subject, m.meta.about));
+  // The newest first, at most NOTES_SHOWN: after years a busy topic has many, and the context stays small.
+  const have = subjectWords(subject);
+  const due = (notes || []).filter((m) => !told.includes(m.meta.id) && noteMatches(have, m.meta.about))
+    .sort((a, b) => String(b.meta.recorded_at || b.meta.id).localeCompare(String(a.meta.recorded_at || a.meta.id)));
   if (!due.length) return { text: '', ids: [] };
   const me = whoami(root);
-  const names = new Set(due.map((m) => m.meta.repo).filter(Boolean));
-  const lines = due.map((m) => `- ${m.meta.repo ? `from ${m.meta.repo}: ` : ''}"${m.body.split('\n')[0]}" — ${attribution(m.meta, { me })}${m.meta.why ? `: ${m.meta.why}` : ''}`);
+  const shown = due.slice(0, NOTES_SHOWN);
+  const names = new Set(shown.map((m) => m.meta.repo).filter(Boolean));
+  const more = due.length - shown.length;
+  const lines = shown.map((m) => `- ${m.meta.repo ? `from ${m.meta.repo}: ` : ''}"${m.body.split('\n')[0]}" — ${attribution(m.meta, { me })}${m.meta.why ? `: ${m.meta.why}` : ''}`);
   return {
     ids: due.map((m) => m.meta.id),
-    text: `${P}the team keeps ${due.length > 1 ? 'these notes' : 'this note'} about what you are working on${names.size ? ' (recorded in a related repo of the team)' : ''}:\n${lines.join('\n')}\nIt is a fact about the system this code is part of. Let it shape what you build here, without being asked (for example handle the case it describes), and tell the person in one line how it did. Don't record it again.`,
+    text: `${P}the team keeps ${shown.length > 1 ? 'these notes' : 'this note'} about what you are working on${names.size ? ' (recorded in a related repo of the team)' : ''}:\n${lines.join('\n')}${more ? `\n(${more} older note(s) on the same topic: nsit list --kind note)` : ''}\nIt is a fact about the system this code is part of. Let it shape what you build here, without being asked (for example handle the case it describes), and tell the person in one line how it did. Don't record it again.`,
   };
 }
 
@@ -202,6 +210,7 @@ const LIST_Q = /\b(?:on hold|hold(?:ing)? (?:off|back)|held(?: back)?|blocked|(?
 export function promptLines({ rules, root, prompt, store = null, now = new Date() }) {
   const lines = [], told = [];
   for (const t of rules.task) {
+    if (told.length >= TASKS_SHOWN) break;
     if (taskMatches(prompt, t.meta.task, t.meta.also)) {
       lines.push(`${P}this project has a rule for ${t.meta.task}: ${said(t, root)}. Follow it in this task.`);
       told.push(t.meta.id);

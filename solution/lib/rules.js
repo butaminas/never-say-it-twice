@@ -479,23 +479,35 @@ export function taskWords(text) {
 // A team note's topics (--about 'auth, login, user session'): the phrases that bring it up. A phrase
 // of only everyday words ("user", "server", "test") would come up in every session: left out.
 const BROAD = new Set(['user', 'users', 'server', 'servers', 'test', 'tests', 'testing', 'app', 'api', 'data', 'code', 'file', 'files', 'page', 'pages', 'config', 'change', 'fix', 'update', 'feature', 'project', 'repo', 'service', 'frontend', 'backend', 'front', 'back', 'end', 'ui', 'side', 'web', 'memory', 'process', 'processes', 'performance', 'cache', 'database', 'db', 'queue', 'job', 'jobs', 'error', 'errors', 'log', 'logs', 'request', 'requests', 'response', 'model', 'models', 'component', 'components', 'environment', 'env']);
+let broadStems = null;
+const topicCache = new Map();
 export function noteTopics(about) {
-  const broad = new Set([...BROAD].flatMap((w) => taskWords(w)));
-  return String(about || '').split(',').map((p) => p.trim()).filter((p) => p && taskWords(p).some((w) => !broad.has(w)));
+  const key = String(about || '');
+  if (topicCache.has(key)) return topicCache.get(key);
+  broadStems = broadStems || new Set([...BROAD].flatMap((w) => taskWords(w)));
+  const out = key.split(',').map((p) => p.trim()).filter((p) => p && taskWords(p).some((w) => !broadStems.has(w)));
+  if (topicCache.size < 5000) topicCache.set(key, out);
+  return out;
 }
 // Does a prompt, a file path or a command touch one of a note's topics? Paths are split into words
 // first (resources/js/pages/auth/LoginForm.vue → auth, login, form).
+// subject: a string, or what subjectWords made of it (to split it once for many notes).
+export function subjectWords(subject) { return wordSet(String(subject || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2')); }
 export function noteMatches(subject, about) {
   const topics = noteTopics(about);
   if (!topics.length || !subject) return false;
-  const words = String(subject).replace(/([a-z0-9])([A-Z])/g, '$1 $2');
-  return taskMatches(words, topics[0], topics.slice(1).join(','));
+  const have = subject instanceof Set ? subject : subjectWords(subject);
+  return topics.some((t) => { const want = taskWords(t); return want.length && want.every((w) => have.has(w)); });
 }
 
-export function taskMatches(prompt, task, also = '') {
-  const words = String(prompt).toLowerCase().replace(/[`'’]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+function wordSet(text) {
+  const words = String(text).toLowerCase().replace(/[`'’]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
   const have = new Set(words.map(stem));
   for (let i = 0; i + 1 < words.length; i++) have.add(stem(words[i] + words[i + 1]));
+  return have;
+}
+export function taskMatches(prompt, task, also = '') {
+  const have = wordSet(prompt);
   const phrases = [task, ...String(also || '').split(',')].map(taskWords).filter((w) => w.length);
   return phrases.some((want) => want.every((w) => have.has(w)));
 }

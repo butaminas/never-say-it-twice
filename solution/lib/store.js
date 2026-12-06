@@ -189,33 +189,85 @@ export class Store {
   list({ status = 'active', kind = null } = {}) {
     const own = this.listOwn({ status, kind });
     if (!this.team) return own;
-    const shared = this.team.store.listOwn({ status: null, kind }).filter((m) => this.team.names.includes(m.meta.repo)).map((m) => this.teamOverlay(sanitize(m, this.envValues))).filter((m) => m && (!status || m.meta.status === status));
+    // An overlay only ever ends a memory, so for the active ones the active files are enough.
+    const shared = this.team.store.listOwn({ status: status === 'active' ? 'active' : null, kind }).filter((m) => this.team.names.includes(m.meta.repo)).map((m) => this.teamOverlay(sanitize(m, this.envValues))).filter((m) => m && (!status || m.meta.status === status));
     return own.concat(shared).sort((a, b) => (a.meta.id < b.meta.id ? -1 : 1));
   }
 
   // Team notes for this project: its own, and those recorded in every other repo its team lists
   // (the repos of one team are related: a UI and its API, the servers they run on).
   notes() {
+    if (this._notes && this._scan && this._notes.key === this._scan.key && this._notes.tkey === this.team?.store._scan?.key) return this._notes.list;
+    const list = this.notesNow();
+    this._notes = { key: this._scan?.key, tkey: this.team?.store._scan?.key, list };
+    return list;
+  }
+  notesNow() {
     const own = this.list({ kind: 'note' });
     if (!this.team) return own;
-    const others = this.team.store.listOwn({ status: null, kind: 'note' }).filter((m) => !this.team.names.includes(m.meta.repo))
+    const others = this.team.store.listOwn({ kind: 'note' }).filter((m) => !this.team.names.includes(m.meta.repo))
       .map((m) => this.teamOverlay(sanitize(m, this.envValues))).filter((m) => m && m.meta.status === 'active');
     return own.concat(others);
   }
 
   listOwn({ status = 'active', kind = null } = {}) {
-    let names;
-    try { names = fs.readdirSync(this.memDir).filter((f) => f.endsWith('.md')); } catch { return []; }
     const out = [];
-    for (const f of names.sort()) {
-      let m;
-      try { m = parse(fs.readFileSync(path.join(this.memDir, f), 'utf8')); } catch { continue; }
-      if (m.meta.format > FORMAT) continue; // written by a newer version: leave it alone
-      if (status && m.meta.status !== status) continue;
-      if (kind && (Array.isArray(kind) ? !kind.includes(m.meta.kind) : m.meta.kind !== kind)) continue;
-      out.push(m);
+    for (const { meta, body } of this.scan(status === 'active' ? 'active' : 'all')) {
+      if (meta.format > FORMAT) continue; // written by a newer version: leave it alone
+      if (status && meta.status !== status) continue;
+      if (kind && (Array.isArray(kind) ? !kind.includes(meta.kind) : meta.kind !== kind)) continue;
+      out.push({ meta: { ...meta }, body });
     }
     return out;
+  }
+
+  // Every memory file, parsed. After years there are thousands, and reading them all on every hook
+  // gets slow, so what was parsed is kept in an index and reused while the folder is unchanged: the
+  // plugin writes by renaming into the folder, and git replaces files the same way (a team clone's
+  // .git/index is part of the key too). A file edited in place by hand is picked up at the next
+  // session start, which checks each file's time and size (deep). An index that would hold a
+  // secret is not written.
+  scan(which = 'all') {
+    let st;
+    try { st = fs.statSync(this.memDir); } catch { return []; }
+    let git = '';
+    try { git = String(fs.statSync(path.join(this.memDir, '..', '.git', 'index')).mtimeMs); } catch { /* not a clone */ }
+    const key = `${st.mtimeMs}:${git}`;
+    // A folder changed in the last two seconds may change again within the clock's resolution
+    // (one second on some file systems): check each file then.
+    const deep = this.deep || Date.now() - st.mtimeMs < 2000;
+    // Two indexes: the active memories (what the hooks read) and all of them. After years most have
+    // ended, so the hooks parse a fraction.
+    this._scan = this._scan && this._scan.key === key ? this._scan : { key };
+    if (!deep && this._scan[which]) return this._scan[which];
+    const base = path.join(this.dir, 'cache', `scan-${shortHash(this.memDir)}`);
+    if (!deep) {
+      const c = readJson(`${base}.${which}.json`, null);
+      if (c && c.v === 2 && c.key === key && Array.isArray(c.items)) return (this._scan[which] = c.items);
+    }
+    const cached = readJson(`${base}.all.json`, null);
+    const ok = cached && cached.v === 2 && Array.isArray(cached.items);
+    let names;
+    try { names = fs.readdirSync(this.memDir).filter((f) => f.endsWith('.md')).sort(); } catch { return []; }
+    const known = new Map(ok ? cached.items.map((i) => [i.f, i]) : []);
+    const items = [];
+    for (const f of names) {
+      let s;
+      try { s = fs.statSync(path.join(this.memDir, f)); } catch { continue; }
+      const prev = known.get(f);
+      if (prev && prev.t === s.mtimeMs && prev.n === s.size) { items.push(prev); continue; }
+      try { const m = parse(fs.readFileSync(path.join(this.memDir, f), 'utf8')); items.push({ f, t: s.mtimeMs, n: s.size, meta: m.meta, body: m.body }); } catch { /* unreadable: left out */ }
+    }
+    const active = items.filter((i) => i.meta.status === 'active');
+    this._scan = { key, all: items, active };
+    this.deep = false;
+    if (!this.readOnly) {
+      try {
+        this.safeWrite(`${base}.all.json`, JSON.stringify({ v: 2, key, items }));
+        this.safeWrite(`${base}.active.json`, JSON.stringify({ v: 2, key, items: active }));
+      } catch { /* no index: read the files next time */ }
+    }
+    return this._scan[which];
   }
 
   update(id, patch) {
