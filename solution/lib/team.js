@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { normaliseRemote } from './project.js';
 import { shortHash, dirLock, writeChecked, moveDir, removeDir } from './store.js';
 import { parse } from './frontmatter.js';
-import { findSecrets } from './secrets.js';
+import { findSecrets, redact } from './secrets.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ENV = {
@@ -30,16 +30,23 @@ const ENV = {
 };
 const FETCH_AGE_MS = 10 * 60 * 1000;
 
+// The person's own git hooks and signing don't apply to the plugin's commits in the clone.
+const SAFE = ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false'];
 function run(cwd, args, { timeout = 5000, env = {} } = {}) {
-  const r = spawnSync('git', args, { cwd, timeout, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...ENV, ...env } });
+  const r = spawnSync('git', [...SAFE, ...args], { cwd, timeout, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...ENV, ...env } });
   return { ok: r.status === 0 && !r.error, out: (r.stdout || '').trim(), err: (r.stderr || '').trim(), timedOut: r.error?.code === 'ETIMEDOUT' };
 }
 const why = (r) => (r.timedOut ? 'timed out' : (r.err.split('\n').find((l) => /fatal|error|denied|could not|not found|rejected/i.test(l)) || r.err.split('\n')[0] || 'git failed').replace(/^(?:fatal|error): /, '').slice(0, 160));
 
 // --- configuration -------------------------------------------------------------------------------
 
-// A URL that carries a password or token would be kept on disk (in the clone's git config): refused.
-const CREDENTIALS = /^[a-z][a-z0-9+.-]*:\/\/[^/?#@]*:[^/?#@]*@|[?&](?:token|key|password|secret|access_token|private_token|auth)=/i;
+// A URL that could carry a password or token would be kept on disk (in the clone's git config):
+// refused. Over http(s): any user part, query or fragment. Elsewhere: a user part with a password
+// (ssh://git@host/x and git@host:x are fine).
+function credentialed(url) {
+  if (/^https?:\/\//i.test(url)) return /^https?:\/\/[^/]*@|[?#]/i.test(url);
+  return /^[a-z][a-z0-9+.-]*:\/\/[^/@]*:[^/@]*@/i.test(url) || /[?&](?:token|key|password|secret|auth)\w*=/i.test(url);
+}
 
 // null in solo mode; { url, id } in team mode; { error } when team mode is on but can't work.
 export function teamConfig(env = process.env) {
@@ -47,7 +54,7 @@ export function teamConfig(env = process.env) {
   if (mode !== 'team') return null;
   const url = String(env.CLAUDE_PLUGIN_OPTION_TEAM_REPO || env.NSIT_TEAM_REPO || '').trim();
   if (!url) return { error: 'team mode is on, but no team repo is set (the plugin option "Team memory repo"). Memories stay on this machine until it is.' };
-  if (CREDENTIALS.test(url) || findSecrets(url).length) return { error: 'team mode is off: the team repo URL holds a password or token, which would be kept on disk. Give the URL without it; git uses your credential helper or ssh key.' };
+  if (credentialed(url) || findSecrets(url).length) return { error: 'team mode is off: the team repo URL holds a password or token, which would be kept on disk. Give the URL without it; git uses your credential helper or ssh key.' };
   return { url, id: shortHash(normaliseRemote(url) || url, 12) };
 }
 
@@ -60,11 +67,16 @@ export function repoKey(project) {
   return project.origin || (project.rootCommit ? `root:${project.rootCommit}` : null);
 }
 
+// team.json, with entries that aren't { match: [strings] } left out (it is teammates' text).
 export function manifest(dir) {
-  try {
-    const m = JSON.parse(fs.readFileSync(path.join(dir, 'team.json'), 'utf8'));
-    return m && typeof m.repos === 'object' && m.repos ? m : { version: 1, repos: {} };
-  } catch { return { version: 1, repos: {} }; }
+  const out = { version: 1, repos: {} };
+  let m;
+  try { m = JSON.parse(fs.readFileSync(path.join(dir, 'team.json'), 'utf8')); } catch { return out; }
+  if (!m || typeof m.repos !== 'object' || Array.isArray(m.repos)) return out;
+  for (const [name, r] of Object.entries(m.repos)) {
+    if (/^[a-z0-9._-]{1,40}$/.test(name) && r && Array.isArray(r.match)) out.repos[name] = { ...r, match: r.match.filter((x) => typeof x === 'string') };
+  }
+  return out;
 }
 
 // The name this project has in the team (from team.json), or null when it isn't shared.
@@ -88,6 +100,9 @@ export function teamFor(project, data, env = process.env) {
 // --- git work in the clone (each under the team lock) --------------------------------------------
 
 const lockOf = (dir) => path.join(path.dirname(dir), 'lock');
+// Longer than any git work under it (a push: three rounds of fetch and push). A hook waits half a
+// second and leaves the commit to the next sync; nsit waits up to 30 s.
+const lock = (dir, fn, wait = true) => dirLock(lockOf(dir), fn, { staleMs: 120000, tries: wait ? 1500 : 25 });
 
 function identity(dir) {
   const name = run(dir, ['config', '--get', 'user.name']).out;
@@ -140,21 +155,29 @@ function mergeUp(dir, envValues) {
   if (m.ok) return { ok: true };
   const files = run(dir, ['diff', '--name-only', '--diff-filter=U']).out.split('\n').filter(Boolean);
   if (!files.length) { run(dir, ['merge', '--abort']); return { error: why(m) }; }
-  for (const f of files) {
-    const ours = run(dir, ['show', `:2:${f}`]), theirs = run(dir, ['show', `:3:${f}`]);
-    if (f === 'team.json') {
-      const parse2 = (r) => { try { return JSON.parse(r.out).repos || {}; } catch { return {}; } };
-      const repos = { ...parse2(ours) };
-      for (const [k, v] of Object.entries(parse2(theirs))) repos[k] = { ...v, match: [...new Set([...(repos[k]?.match || []), ...(v.match || [])])] };
-      writeChecked(path.join(dir, f), JSON.stringify({ version: 1, repos }, null, 2) + '\n', envValues);
-    } else {
-      const side = choose(ours.ok ? ours.out : null, theirs.ok ? theirs.out : null);
-      writeChecked(path.join(dir, f), (side === 'ours' ? ours.out : theirs.out) + '\n', envValues);
+  try {
+    for (const f of files) {
+      const ours = run(dir, ['show', `:2:${f}`]), theirs = run(dir, ['show', `:3:${f}`]);
+      if (f === 'team.json') {
+        const repos = (r) => { try { const x = JSON.parse(r.out).repos; return x && typeof x === 'object' ? x : {}; } catch { return {}; } };
+        const all = { ...repos(ours) };
+        for (const [k, v] of Object.entries(repos(theirs))) all[k] = { ...v, match: [...new Set([...(Array.isArray(all[k]?.match) ? all[k].match : []), ...(Array.isArray(v?.match) ? v.match : [])])] };
+        writeChecked(path.join(dir, f), JSON.stringify({ version: 1, repos: all }, null, 2) + '\n');
+        run(dir, ['add', '--', f]);
+      } else {
+        // Both sides are already in git: take one as it is, no new text is written.
+        const side = choose(ours.ok ? ours.out : null, theirs.ok ? theirs.out : null);
+        const r = (side === 'ours' ? ours : theirs).ok ? run(dir, ['checkout', `--${side}`, '--', f]) : run(dir, ['rm', '-q', '--', f]);
+        if (!r.ok) throw new Error(why(r));
+        run(dir, ['add', '--', f]);
+      }
     }
-    run(dir, ['add', '--', f]);
+    const c = run(dir, ['commit', '--quiet', '--no-edit'], { env: identity(dir) });
+    if (!c.ok) throw new Error(why(c));
+  } catch (e) {
+    run(dir, ['merge', '--abort']);
+    return { error: e.message };
   }
-  const c = run(dir, ['commit', '--quiet', '--no-edit'], { env: identity(dir) });
-  if (!c.ok) { run(dir, ['merge', '--abort']); return { error: why(c) }; }
   return { ok: true, resolved: files.length };
 }
 
@@ -165,30 +188,37 @@ function ahead(dir) {
 }
 
 // Fetch and merge what teammates pushed.
-export function pull(dir, { timeout = 3000, envValues = [] } = {}) {
-  return dirLock(lockOf(dir), () => {
+export function pull(dir, { timeout = 3000, envValues = [], wait = true } = {}) {
+  return lock(dir, () => {
     const f = run(dir, ['fetch', '--quiet', 'origin'], { timeout });
     if (!f.ok) return { error: why(f) };
     return mergeUp(dir, envValues);
-  });
+  }, wait);
 }
 
 // Commit memories/ and team.json, after one more secret scan of the added lines.
-export function commit(dir, message, { envValues = [] } = {}) {
-  return dirLock(lockOf(dir), () => {
+// Commit memories/ and team.json, after one more secret scan of the added lines: a file that fails
+// it stays out of the commit (and out of the push), the rest goes in.
+export function commit(dir, message, { envValues = [], wait = true } = {}) {
+  return lock(dir, () => {
+    if (fs.existsSync(path.join(dir, '.git', 'MERGE_HEAD'))) run(dir, ['merge', '--abort']); // left by a crash
     for (const p of ['memories', 'team.json']) if (fs.existsSync(path.join(dir, p))) run(dir, ['add', '-A', '--', p]);
-    const diff = run(dir, ['diff', '--cached', '--no-color', '-U0']).out;
-    if (!diff) return { ok: true, nothing: true };
-    const added = diff.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).join('\n');
-    if (findSecrets(added, { envValues }).length) { run(dir, ['reset', '-q']); return { error: 'refused: a staged line looks like a secret' }; }
+    const names = run(dir, ['diff', '--cached', '--name-only']).out.split('\n').filter(Boolean);
+    if (!names.length) return { ok: true, nothing: true };
+    let refused = 0;
+    for (const f of names) {
+      const added = run(dir, ['diff', '--cached', '--no-color', '-U0', '--', f]).out.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).join('\n');
+      if (findSecrets(added, { envValues }).length) { run(dir, ['reset', '-q', '--', f]); refused++; }
+    }
+    if (refused === names.length) return { error: 'refused: a staged line looks like a secret' };
     const c = run(dir, ['commit', '--quiet', '-m', message], { env: identity(dir) });
-    return c.ok ? { ok: true } : { error: why(c) };
-  });
+    return c.ok ? { ok: true, refused } : { error: why(c) };
+  }, wait);
 }
 
 // Push, merging first when a teammate pushed in between (three tries).
 export function push(dir, { timeout = 10000, envValues = [] } = {}) {
-  return dirLock(lockOf(dir), () => {
+  return lock(dir, () => {
     if (!ahead(dir)) return { ok: true, nothing: true };
     let last = null;
     for (let i = 0; i < 3; i++) {
@@ -218,8 +248,9 @@ export function syncLater(dir) {
 export function main(argv) {
   const dir = argv[0];
   if (!dir || !hasClone(dir)) return 0;
-  const p = pull(dir, { timeout: 15000 });
-  if (!p.error) push(dir, { timeout: 15000 });
+  try { commit(dir, 'never-say-it-twice: pending changes'); } catch { /* next time */ }
+  const p = pull(dir, { timeout: 10000 });
+  if (!p.error) push(dir, { timeout: 10000 });
   return 0;
 }
 
@@ -231,14 +262,19 @@ export function startSession(data, project, cfg, { source = 'startup', timeout =
   if (cfg.error) return { error: cfg.error };
   const c = ensureClone(data, cfg, { timeout: 8000 });
   if (c.error) return { error: `team memory unavailable (${c.error}); this session uses what was last synced.` };
-  const name = repoName(c.dir, repoKey(project));
-  if (!name) return { unshared: !!repoKey(project) };
+  const key = repoKey(project);
+  let name = repoName(c.dir, key);
   let fresh = false;
   try { fresh = Date.now() - fs.statSync(path.join(c.dir, '.git', 'FETCH_HEAD')).mtimeMs < FETCH_AGE_MS; } catch { /* never fetched */ }
-  if (source === 'startup' || !fresh) {
-    const r = pull(c.dir, { timeout });
+  // A shared project fetches at every start; another one at most every ten minutes, to learn that a
+  // teammate has shared it since.
+  if (key && (name ? source === 'startup' || !fresh : !fresh)) {
+    let r;
+    try { r = pull(c.dir, { timeout, wait: false }); } catch (e) { r = { error: e.message }; }
     if (r.error || ahead(c.dir)) syncLater(c.dir);
+    name = repoName(c.dir, key);
   }
+  if (!name) return { unshared: !!key };
   return { name, dir: c.dir };
 }
 
@@ -283,11 +319,18 @@ export function describe(data, project, env = process.env) {
   return lines.join('\n');
 }
 
-// Team memories are teammates' text: strip what could hide instructions (HTML comments, zero-width
-// and direction-changing characters) before it reaches Claude.
-const HIDDEN = /<!--[\s\S]*?-->|[​-‏‪-‮⁠-⁤﻿]/g;
-export function sanitize(m) {
-  const clean = (v) => (typeof v === 'string' ? v.replace(HIDDEN, '') : Array.isArray(v) ? v.map(clean) : v);
-  const meta = Object.fromEntries(Object.entries(m.meta).map(([k, v]) => [k, clean(v)]));
-  return { meta, body: clean(m.body).slice(0, 600) };
+// Team memories are teammates' text. Before it reaches Claude: a file whose fields don't have the
+// shapes the plugin writes is left out (it could otherwise break the checks); hidden characters and
+// HTML comments are stripped; a value from this machine's .env is shown as [removed].
+const KINDS = new Set(['hold', 'task', 'moment', 'block']);
+const LISTS = ['paths', 'run', 'decided_by'];
+const TEXTS = ['id', 'status', 'kind', 'until', 'branch', 'into', 'base', 'branch_tip', 'last_day', 'task', 'also', 'trigger', 'before', 'state', 'said_at', 'recorded_at', 'recorded_by', 'why', 'repo', 'audience', 'written', 'ended_at', 'ended_by', 'ended_why', 'active_since'];
+const HIDDEN = /<!--[\s\S]*?-->|[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g;
+export function sanitize(m, envValues = []) {
+  const meta = m.meta || {};
+  if (!KINDS.has(meta.kind) || typeof m.body !== 'string') return null;
+  if (LISTS.some((k) => meta[k] != null && !(Array.isArray(meta[k]) && meta[k].every((x) => typeof x === 'string')))) return null;
+  if (TEXTS.some((k) => meta[k] != null && typeof meta[k] !== 'string')) return null;
+  const clean = (v) => (typeof v === 'string' ? redact(v.replace(HIDDEN, ''), { envValues }).text : Array.isArray(v) ? v.map(clean) : v);
+  return { meta: Object.fromEntries(Object.entries(meta).map(([k, v]) => [k, clean(v)])), body: clean(m.body).slice(0, 600) };
 }

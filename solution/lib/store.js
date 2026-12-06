@@ -45,8 +45,9 @@ function readJson(file, fallback) {
 // Run fn while holding a lock folder. A lock older than staleMs was left by a process that died.
 export function dirLock(lock, fn, { staleMs = 10000, tries = 100 } = {}) {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
+  const me = `${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
   for (let i = 0; ; i++) {
-    try { fs.mkdirSync(lock); break; } catch (e) {
+    try { fs.mkdirSync(lock); fs.writeFileSync(path.join(lock, 'owner'), me); break; } catch (e) {
       if (e.code !== 'EEXIST') throw e;
       try {
         if (Date.now() - fs.statSync(lock).mtimeMs > staleMs) {
@@ -60,7 +61,10 @@ export function dirLock(lock, fn, { staleMs = 10000, tries = 100 } = {}) {
       sleep(20);
     }
   }
-  try { return fn(); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
+  try { return fn(); } finally {
+    // Release only our own lock: if it was taken over as stale, it is someone else's now.
+    try { if (fs.readFileSync(path.join(lock, 'owner'), 'utf8') === me) fs.rmSync(lock, { recursive: true, force: true }); } catch { /* gone */ }
+  }
 }
 
 // Disk helpers for team mode (team.js): every write still passes the secret filter here.
@@ -164,7 +168,7 @@ export class Store {
   teamRead(id) {
     if (!this.team) return null;
     const m = this.team.store.read(id);
-    return m && m.meta.repo === this.team.name ? sanitize(m) : null;
+    return m && m.meta.repo === this.team.name ? sanitize(m, this.envValues) : null;
   }
 
   read(id) {
@@ -177,7 +181,7 @@ export class Store {
   list({ status = 'active', kind = null } = {}) {
     const own = this.listOwn({ status, kind });
     if (!this.team) return own;
-    const shared = this.team.store.listOwn({ status, kind }).filter((m) => m.meta.repo === this.team.name).map(sanitize);
+    const shared = this.team.store.listOwn({ status, kind }).filter((m) => m.meta.repo === this.team.name).map((m) => sanitize(m, this.envValues)).filter(Boolean);
     return own.concat(shared).sort((a, b) => (a.meta.id < b.meta.id ? -1 : 1));
   }
 
@@ -210,6 +214,8 @@ export class Store {
       // value has since appeared in it, so a rule can always be ended.
       const meta = { ...this.clean(cur.meta), ...this.cleanMeta(patch), id: cur.meta.id };
       const body = this.cleanText(cur.body);
+      // A teammate's rule is never rewritten with parts of it removed by this machine's .env.
+      if (this.shared && (body !== cur.body || JSON.stringify(this.clean(cur.meta)) !== JSON.stringify(cur.meta))) throw new SecretError('refused: this shared rule holds a value from this machine\'s .env');
       this.safeWrite(this.memoryFile(id), serialize(meta, body));
       return { meta, body };
     });
@@ -227,7 +233,10 @@ export class Store {
 
   // Commit a change to the team clone; push it in the background unless the caller pushes itself.
   teamChanged(what) {
-    const r = commit(this.team.dir, `never-say-it-twice: ${what}`, { envValues: this.envValues });
+    let r;
+    // Busy (a sync in progress) or failing: the file stays in memories/ and the next sync commits it.
+    try { r = commit(this.team.dir, `never-say-it-twice: ${what}`, { envValues: this.envValues, wait: this.team.push !== 'later' }); } catch (e) { r = { error: e.message }; }
+    if (r.error && this.team.push === 'later') syncLater(this.team.dir);
     this.team.lastCommit = r;
     if (!r.error && !r.nothing && this.team.push === 'later') syncLater(this.team.dir);
     return r;
@@ -342,8 +351,13 @@ export function openStore(project, { env = process.env, push = 'later' } = {}) {
   const envValues = storeSecrets(project.root), guardValues = guardSecrets(project.root);
   const store = new Store({ data, project, envValues, guardValues });
   // Team mode, for a project listed in the team repo: a second store over the clone's memories/.
-  const t = teamFor(project, data, env);
-  if (t) store.team = { ...t, push, store: new Store({ data, project, envValues, guardValues, memDir: path.join(t.dir, 'memories') }) };
+  let t = null;
+  try { t = teamFor(project, data, env); } catch { /* an unreadable team repo: solo for this session */ }
+  if (t) {
+    const shared = new Store({ data, project, envValues, guardValues, memDir: path.join(t.dir, 'memories') });
+    shared.shared = true;
+    store.team = { ...t, push, store: shared };
+  }
   return store;
 }
 

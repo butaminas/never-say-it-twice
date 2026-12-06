@@ -118,9 +118,12 @@ export function checkTaskTrigger({ rules, root, command, session }) {
 // A block: a rule that was broken before. Active: every command or write it covers is stopped,
 // with nothing said about it in advance. Watched (an unwritten rule, broken once): the first attempt
 // in a turn is held back as a reminder; running it anyway is the second breach, and it blocks.
+const EVERYTHING = /^(?:\.\/?|\*+(?:\/\*+)*)$/;
 function blockHit({ rules, root, cwd, command, file }) {
+  if (command && /^\s*nsit\b/.test(command)) return null; // the plugin's own command: never blockable
   for (const b of rules.block) {
-    const runs = b.meta.run || [], paths = b.meta.paths || [];
+    const runs = (b.meta.run || []).filter((r) => typeof r === 'string');
+    const paths = (b.meta.paths || []).filter((g) => typeof g === 'string' && !EVERYTHING.test(g.trim()));
     if (command) {
       const r = runs.length && runsBlocked(command, runs, root);
       if (r) return { b, what: `\`${r}\`` };

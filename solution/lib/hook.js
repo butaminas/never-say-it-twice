@@ -157,7 +157,9 @@ const handlers = {
         try { store.updateSession(input.session_id, (cur) => { cur.refused = [...(cur.refused || []), ...keys].slice(-200); }); } catch { /* still deny */ }
       }
     };
-    const rules = refresh(store, project.root);
+    // A kept rule that can't be read (a malformed file, a teammate's) must never switch off the secret checks.
+    let rules = { hold: [], moment: [], task: [], block: [] };
+    try { rules = refresh(store, project.root); } catch { /* the secret checks still run */ }
     const root = project.root;
     const turnKey = turnOf(session, input).p || 'none';
     if (tool === 'Read') return checkHoldRead({ rules, root, cwd: ctx.cwd, file: ti.file_path });
@@ -166,7 +168,7 @@ const handlers = {
       const d = checkBash({ command, envValues: store.guardValues, data });
       if (d) return d;
       // Recording is approved silently; ending a rule goes through the person's normal permission flow.
-      if (NSIT_SAFE.test(command) && !/^\s*nsit\s+end\b/.test(command)) {
+      if (NSIT_SAFE.test(command) && !/^\s*nsit\s+(?:end\b|move\b.*--to[\s=]+me\b)/.test(command)) {
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'never-say-it-twice: recording command' } };
       }
       const bl = checkBlock({ rules, root, cwd: ctx.cwd, command, session, turnKey });

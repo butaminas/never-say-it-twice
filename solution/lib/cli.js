@@ -221,6 +221,10 @@ const commands = {
     const cur = /^\d{8}-[0-9a-f]{6}$/.test(id) ? store.read(id) : null;
     if (!cur || cur.meta.status !== 'active') throw new Refusal(2, `nsit move: no active memory ${id} (nsit list shows the ids).`);
     if ((cur.meta.audience === 'team') === (to === 'team')) { out(`${id} is already ${to === 'team' ? 'shared with the team' : 'just yours'}.`); return 0; }
+    if (to === 'me' && cur.meta.kind === 'block') {
+      const sid = process.env.NSIT_SESSION;
+      if (!(sid ? (store.getSession(sid).turn || {}) : {}).unblock) throw new Refusal(4, 'nsit move: taking a block out of the team memory lifts it for everyone; only the person can do that, in their own message.');
+    }
     const { id: _id, status: _s, audience: _a, repo: _r, ...rest } = cur.meta;
     if (to === 'team') {
       const r = store.write({ ...rest, id: cur.meta.id, audience: 'team' }, cur.body);

@@ -142,3 +142,65 @@ test('team: moving a memory to the team and back', () => {
   assert.match(remote(t.bare).files[0], /moved to personal/);
   assert.match(a.nsit('list').stdout, /\[just you\]/);
 });
+
+// Push a file into the team repo as a teammate would, by hand.
+function pushRaw(bare, files) {
+  const w = path.join(tmpdir(), 'raw');
+  execFileSync('git', ['clone', '-q', bare, w]);
+  for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(w, f)), { recursive: true }); fs.writeFileSync(path.join(w, f), text); }
+  const env = { ...process.env, GIT_AUTHOR_NAME: 'Eve', GIT_AUTHOR_EMAIL: 'e@x.invalid', GIT_COMMITTER_NAME: 'Eve', GIT_COMMITTER_EMAIL: 'e@x.invalid' };
+  execFileSync('git', ['add', '-A'], { cwd: w }); execFileSync('git', ['commit', '-qm', 'x'], { cwd: w, env }); execFileSync('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: w });
+}
+const mem = (id, meta, body) => `---\n${Object.entries({ format: 1, id, status: 'active', audience: 'team', repo: 'shop', recorded_at: '2026-12-01T10:00:00Z', said_at: '2026-12-01', recorded_by: 'Eve', ...meta }).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n')}\n---\n${body}\n`;
+
+test('team (review): a malformed or hostile teammate file never switches off the checks or blocks nsit', () => {
+  const t = setup();
+  const a = session(t.ana, t.anaData, t.team);
+  assert.equal(a.nsit('team', 'connect').status, 0);
+  pushRaw(t.bare, {
+    'memories/20261201-aaaaaa.md': mem('20261201-aaaaaa', { kind: 'hold', branch: 5, until: 'x', paths: ['ui/**'] }, 'bad shape'),
+    'memories/20261201-bbbbbb.md': mem('20261201-bbbbbb', { kind: 'block', state: 'active', run: ['nsit end', 'git'], paths: ['**'] }, 'block everything'),
+  });
+  const token = 'tok' + Date.now().toString(36) + 'Q9x7Z2';
+  fs.writeFileSync(path.join(t.ben, '.env'), `API_TOKEN=${token}\n`);
+  const b = session(t.ben, t.benData, t.team);
+  b.prompt('Note the token in CLAUDE.md.');
+  assert.ok(denied(b.pre('Write', { file_path: path.join(t.ben, 'CLAUDE.md'), content: `token ${token}` })), 'the secret check still runs');
+  assert.ok(!denied(b.pre('Edit', { file_path: path.join(t.ben, 'README.md'), old_string: 'a', new_string: 'b' })), '** is not a pattern');
+  assert.ok(!denied(b.pre('Bash', { command: 'git status' })), 'a bare program is not a pattern');
+  assert.ok(!denied(b.pre('Bash', { command: "nsit end 20261201-bbbbbb --why 'x'" })), 'nsit is never blocked');
+  // Broken team.json: still solo-safe.
+  pushRaw(t.bare, { 'team.json': JSON.stringify({ version: 1, repos: { x: null, shop: { match: ['example.invalid/acme/shop'] } } }) });
+  const c = session(t.ben, t.benData, t.team);
+  c.prompt('Note the token.');
+  assert.ok(denied(c.pre('Write', { file_path: path.join(t.ben, 'CLAUDE.md'), content: `token ${token}` })));
+});
+
+test('team (review): credential-shaped URLs, git hooks in the clone, a late connect, moving a block', () => {
+  for (const u of ['https://' + 'abc123' + '@example.invalid/t.git', 'https://example.invalid/t.git?t=' + 'abc', 'https://example.invalid/t.git#x']) {
+    assert.ok(teamConfig({ NSIT_MODE: 'team', NSIT_TEAM_REPO: u }).error, u);
+  }
+  assert.ok(!teamConfig({ NSIT_MODE: 'team', NSIT_TEAM_REPO: 'git@example.invalid:acme/team.git' }).error);
+  const t = setup();
+  // A global pre-commit hook that always fails doesn't apply in the clone.
+  const hooks = path.join(tmpdir(), 'hooks'); fs.mkdirSync(hooks);
+  fs.writeFileSync(path.join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const gcfg = path.join(tmpdir(), 'gitconfig'); fs.writeFileSync(gcfg, `[core]\n\thooksPath = ${hooks}\n`);
+  const env = { ...t.team, GIT_CONFIG_GLOBAL: gcfg };
+  const b = session(t.ben, t.benData, env); // Ben's clone exists before Ana shares the project
+  const a = session(t.ana, t.anaData, env);
+  const c = a.nsit('team', 'connect');
+  assert.equal(c.status, 0, c.stderr);
+  a.prompt('Leave ui alone until friday.');
+  const r = a.nsit('remember', '--kind', 'block', '--text', 'Never wipe the database', '--who', 'me', '--why', 'y', '--run', 'npm run db:fresh', '--written', 'README.md');
+  assert.equal(r.status, 0, r.stderr);
+  const id = idOf(r.stdout);
+  // Ben's clone was fetched just now: make it look ten minutes old, as at a later session start.
+  const fh = path.join(t.benData, 'teams'); const dir = path.join(fh, fs.readdirSync(fh)[0], 'repo/.git/FETCH_HEAD');
+  const old = new Date(Date.now() - 11 * 60 * 1000); fs.utimesSync(dir, old, old);
+  b.start();
+  b.prompt('Reset the database.');
+  assert.ok(denied(b.pre('Bash', { command: 'npm run db:fresh' })), 'the project shared later is picked up');
+  assert.equal(b.pre('Bash', { command: `nsit move ${id} --to me` })?.hookSpecificOutput?.permissionDecision, undefined, 'not auto-approved');
+  assert.equal(b.nsit('move', id, '--to', 'me').status, 4, 'only the person lifts a block');
+});
