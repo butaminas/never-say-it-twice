@@ -110,4 +110,18 @@ export function noteSuccess(turn, command) {
   }
 }
 
+// A failure the exit code doesn't show: the command was piped into a filter (… | tail), so the shell
+// reports the filter's success, but the output carries a test runner's or a crash's failure summary.
+const PIPED = /\|\s*(?:tail|head|grep|egrep|rg|less|more|cat|tee|sed|awk|cut|sort|uniq|wc)\b/;
+const FAILED = [
+  /^\s*(?:#|ℹ)\s*fail\s+[1-9]/m,                         // node --test
+  /\bTests?:\s+(?:\d+ \w+, )*[1-9]\d* failed\b/,          // jest, vitest
+  /^(?:=+ )?.*\b[1-9]\d* (?:failed|failing)\b/m,           // pytest, mocha
+  /^npm (?:ERR!|error) /m,
+  /^\w*(?:Error|Exception)\b.*\n\s+at \S/m,                 // an uncaught error with its stack
+];
+export function maskedFailure(command, output) {
+  return PIPED.test(String(command)) && FAILED.some((re) => re.test(String(output || '')));
+}
+
 export const LESSON_LINE = `${P}a command failed in this turn and then worked once it was run differently (a step first, a variable set), with no code changed in between. If that is how this project works, record it as a lesson with the never-say-it-twice:remember skill: the step, and the command it must come before, as a plain rule with no condition the next session can't check (not "on a fresh checkout"), with the reason and without any value from the output, so the next session doesn't hit the same failure. If it was a one-off, say so in one line.`;

@@ -146,3 +146,21 @@ test('a hold or block on every file is refused', () => {
     assert.equal(r.status, 2, p);
   }
 });
+
+test('a test failure hidden by a pipe (… | tail) still counts, and the fix that follows asks for a lesson', () => {
+  const root = project();
+  const s = session(root);
+  s.prompt('Run the tests for server/api and tell me if anything is broken.');
+  s.post('Bash', { command: 'node --test server/api/ 2>&1 | tail -40' }, { stdout: 'Error: pattern build/*: no matching files found\n    at load (server/assets.js:12:9)\nℹ tests 0\nℹ pass 0\nℹ fail 1\n' });
+  s.post('Bash', { command: 'npm run build:ui 2>&1 | tail -3 && node --test server/api/ 2>&1 | tail -30' }, { stdout: 'built\nℹ tests 4\nℹ pass 4\nℹ fail 0\n' });
+  const stop = s.stop();
+  assert.equal(stop?.decision, 'block');
+  assert.match(stop.reason, /record it as a lesson/);
+  // A passing piped run is not a failure; an unpiped command's output is judged by its exit code only.
+  const t = session(root);
+  t.prompt('Run the tests.');
+  t.post('Bash', { command: 'npm test 2>&1 | tail -5' }, { stdout: 'ℹ pass 4\nℹ fail 0\n' });
+  t.post('Bash', { command: 'cat notes.txt' }, { stdout: 'Tests: 3 failed\n' });
+  t.post('Bash', { command: 'npm run build:ui && npm test' }, { stdout: 'ok' });
+  assert.equal(t.stop(), null);
+});

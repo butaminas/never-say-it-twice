@@ -12,7 +12,7 @@ import { cue, statements, touches, WHY } from './text.js';
 import { provenanceLines, rel as relPath, classify } from './native.js';
 import { checkWrite, checkBash, isAutoMemory, NSIT_SAFE, WRITES_KNOWLEDGE } from './guards.js';
 import { bashWrites } from './rules.js';
-import { staleLines, removalLine, noteFailure, noteEdit, noteSuccess, LESSON_LINE } from './learn.js';
+import { staleLines, removalLine, noteFailure, noteEdit, noteSuccess, maskedFailure, LESSON_LINE } from './learn.js';
 import { refresh, checkHoldWrite, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping, checkBlock, blockBookkeeping, asksUnblock, UNBLOCK_LINE, contextOut } from './enforce.js';
 
 const P = 'never-say-it-twice: ';
@@ -213,7 +213,7 @@ const handlers = {
     const p = input.prompt_id ? shortHash(input.prompt_id) : null;
     // recorded: anything kept (Stop reads it); inProject: kept in the project's files or the store,
     // which makes a second copy in auto memory a drift.
-    let recorded = false, inProject = false, edited = false, context = null;
+    let recorded = false, inProject = false, edited = false, masked = false, context = null;
     const c = String(ti.command || '');
     if (tool === 'NotebookEdit') edited = true;
     else if (['Edit', 'Write', 'MultiEdit'].includes(tool) && ti.file_path) {
@@ -228,7 +228,9 @@ const handlers = {
       if (/\bnsit\s+(?:remember|end)\b/.test(c) || WRITES_KNOWLEDGE.test(c)) { recorded = true; inProject = true; }
       else { try { if (bashWrites(c, { root: project.root, cwd: ctx.cwd }).some(codeEdit)) edited = true; } catch { /* not parsed */ } } // sed -i fixes count as edits
       const resp = input.tool_response || {};
-      context = removalLine(project.root, c, [resp.stdout, resp.stderr].filter((x) => typeof x === 'string').join('\n'));
+      const output = [resp.stdout, resp.stderr].filter((x) => typeof x === 'string').join('\n');
+      context = removalLine(project.root, c, output);
+      masked = !edited && maskedFailure(c, output);
     }
     let rules = null;
     try { rules = refresh(store, project.root); } catch { /* none */ }
@@ -239,7 +241,8 @@ const handlers = {
       if (turn && inProject) turn.recorded_project = true;
       if (turn && edited) noteEdit(turn);
       if (edited && cur.moments) cur.moments = {}; // a precondition that ran before the change doesn't cover it
-      if (turn && tool === 'Bash' && !edited) noteSuccess(turn, c);
+      if (turn && masked) noteFailure(turn, c, 'Exit code 1', false);
+      else if (turn && tool === 'Bash' && !edited) noteSuccess(turn, c);
       if (tool === 'Bash' && rules && rules.moment.length) momentBookkeeping({ rules, root: project.root, command: c, cur });
     });
     return context ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } } : null;
