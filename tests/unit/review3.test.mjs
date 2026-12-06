@@ -202,3 +202,19 @@ test('other stacks: a piped go test / phpunit / pytest failure counts, and a Sai
   for (const c of ['./vendor/bin/sail artisan db:wipe', 'sail php artisan migrate:fresh', 'docker compose exec -T app php artisan migrate:fresh']) assert.ok(runsBlocked(c, runs, root), c);
   for (const c of ['sail artisan migrate', 'sail up -d', 'docker compose up']) assert.ok(!runsBlocked(c, runs, root), c);
 });
+
+test('a step that writes a file with echo … > file counts as running it differently', () => {
+  const root = project();
+  const s = session(root);
+  s.prompt('Get the Go tests running.');
+  s.post('Bash', { command: 'mkdir -p ui/build && touch ui/build/index.html; go test ./router/... 2>&1 | tail -60' }, { stdout: 'panic: open build/manifest.json: file does not exist\nFAIL\texample.org/app/router\t0.4s\nFAIL\n' });
+  s.post('Bash', { command: 'sed -n 40,100p ui/serve.go' }, { stdout: 'package ui' });
+  s.post('Bash', { command: "echo '{}' > ui/build/manifest.json; go test ./router/... 2>&1 | tail -60" }, { stdout: 'ok  \texample.org/app/router\t0.5s\n' });
+  assert.match(s.stop()?.reason || '', /record it as a lesson/);
+  // Output only shown (2>&1, > /dev/null) is not a step.
+  const t = session(root);
+  t.prompt('Run the Go tests.');
+  t.post('Bash', { command: 'go test ./... 2>&1 | tail -5' }, { stdout: 'FAIL\texample.org/app\t0.1s\nFAIL\n' });
+  t.post('Bash', { command: 'echo retry > /dev/null; go test ./... 2>&1 | tail -5' }, { stdout: 'ok  \texample.org/app\t0.1s\n' });
+  assert.equal(t.stop(), null);
+});

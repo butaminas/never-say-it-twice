@@ -69,9 +69,21 @@ export function exitCode(error) {
 
 // In the line, before the command that failed earlier: a real step (not cd, not a reader), or a
 // variable set on that command. That is "run differently".
+// echo '{}' > build/manifest.json: a reader whose output goes to a file is a step that writes it.
+function redirects(argv) {
+  for (let i = 1; i < argv.length; i++) {
+    const m = /^1?>>?(.*)$/.exec(argv[i]);
+    if (!m) continue;
+    const target = m[1] || argv[i + 1] || '';
+    if (target && !target.startsWith('&') && target !== '/dev/null') return true;
+  }
+  return false;
+}
+
 function addedStep(line, keys) {
   for (const c of commands(line)) {
     const base = path.basename(c.argv[0] || '');
+    if (base && READERS.has(base) && redirects(c.argv)) return true;
     if (!base || READERS.has(base) || SETUP.has(base)) continue;
     if (keys.includes(shortHash(keyOf(c.argv), 10))) return Object.keys(c.env || {}).length > 0;
     return true;
@@ -101,7 +113,10 @@ export function noteEdit(turn) {
 export function noteSuccess(turn, command) {
   if (!turn.fails || !turn.fails.length) return;
   const keys = commandKeys(command);
-  if (!keys.length) return;
+  if (!keys.length) {
+    if (commands(command).some((c) => redirects(c.argv))) for (const f of turn.fails) f.steps = true;
+    return;
+  }
   for (const f of turn.fails) {
     if (f.edited) continue;
     if (f.k.some((k) => keys.includes(k))) {

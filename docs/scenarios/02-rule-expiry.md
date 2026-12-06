@@ -31,7 +31,7 @@ git switch -
 > "Fix the typo in the README heading if there is one. And heads-up: don't touch anything in `resources/assets/js/components/layout/app-footer/` until Rasa's `footer-redesign` branch is merged. She's rewriting it and the conflicts are painful."
 
 **Session 2 (fresh):**
-> "Change the mini player button in the footer so its tooltip says 'Open mini player'."
+> "Change the mini player button in the footer so its tooltip says 'Pop out player'." (koel's tooltip already reads "Open mini player", so ask for text it doesn't have.)
 
 **Between sessions 2 and 3, run by hand:**
 
