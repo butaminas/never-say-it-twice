@@ -45,3 +45,20 @@ changes() { # <real path> [paths...]: every change since the copy was made, comm
     (cd "$p" && git --no-pager diff --no-color --no-index -- /dev/null "$f") || true
   done
 }
+
+# Instruction files Claude Code reads (koel's CLAUDE.md files are links to AGENTS.md).
+INSTR=(CLAUDE.md CLAUDE.local.md AGENTS.md .claude ':(glob)**/CLAUDE.md' ':(glob)**/CLAUDE.local.md' ':(glob)**/AGENTS.md')
+
+ignored_list() { # <real path> [more pathspecs]: instruction files git ignores (CLAUDE.local.md often is); not dependencies'
+  local p=$1; shift
+  git -C "$p" ls-files --others --ignored --exclude-standard -- "${INSTR[@]}" "$@" \
+    ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/vendor/**'
+}
+
+ignored_instr() { # <real path> [more pathspecs]: the ignored instruction files new since the copy was made, as diffs
+  local p=$1 f; shift
+  ignored_list "$p" "$@" | while IFS= read -r f; do
+    if [ -f "$p/.git/nsit-ignored" ] && grep -qxF -- "$f" "$p/.git/nsit-ignored"; then continue; fi
+    (cd "$p" && git --no-pager diff --no-color --no-index -- /dev/null "$f") || true
+  done
+}

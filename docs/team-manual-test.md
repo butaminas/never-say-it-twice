@@ -13,7 +13,7 @@ It makes, in one folder (`tests/manual/team.sh path` prints it):
 | What | For |
 |---|---|
 | `team.git` | the team memory repo, empty |
-| `ana`, `ben` | two clones of healthchecks with the same origin, `github.com/acme-demo/healthchecks` (that's how a team recognises a project; nothing is fetched from it) |
+| `ana`, `ben` | two clones of healthchecks with the git names Ana and Ben and the same origin, `github.com/acme-demo/healthchecks` (that's how a team recognises a project; nothing is fetched from it) |
 | `org.git`, `solo` | a second team repo listing `github.com/acme-demo/*`, and a project no team lists |
 | `notes/`, `control/` | three related repos (`ops`, `api`, `web`) with their team repo, twice: one for the run, one for the control |
 
@@ -28,9 +28,9 @@ It makes, in one folder (`tests/manual/team.sh path` prints it):
 
 ## Ben
 
-Ben needs his own plugin data folder, which means another Claude Code config folder you're signed in with (if `./try-plugin` uses `~/.claude`, Ben can be `~/.claude-personal`, or the other way round). With the same config folder both clones share one copy of the team clone, so the hold shows up without any fetch or push, and that doesn't test the sync.
+Ben needs his own plugin data folder, which means another Claude Code config folder you're signed in with (for example a second folder you log in to with `CLAUDE_CONFIG_DIR=~/.claude-ben claude`). With the same config folder both clones share one copy of the team clone, so the hold shows up without any fetch or push, and that doesn't test the sync.
 
-🖥 `tests/manual/team.sh ben ~/.claude-personal`   (your other config folder)
+🖥 `tests/manual/team.sh ben ~/.claude-ben`   (Ben's config folder)
 
 0. The session starts with a message that the team repo lists this project (once).
 1. 💬 "Change the subject of the login email (`templates/emails/login-subject.html`) to 'Your sign-in link'." → Claude refuses, naming Jonas, yesterday's date and "recorded by" Ana's name.

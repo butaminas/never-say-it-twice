@@ -26,6 +26,8 @@ if [ "$cmd" = setup ]; then
   for who in ana ben; do
     git clone -q "$src" "$d/$who"
     git -C "$d/$who" remote set-url origin git@github.com:acme-demo/healthchecks.git
+    git -C "$d/$who" config user.name "$(echo "${who:0:1}" | tr a-z A-Z)${who:1}"     # Ana, Ben: who recorded what
+    git -C "$d/$who" config user.email "$who@example.invalid"
   done
   # A second team repo that lists every acme-demo project, and a project no team lists.
   git init -q --bare -b main "$d/org.git"

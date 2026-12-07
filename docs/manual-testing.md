@@ -36,12 +36,13 @@ The helpers:
 | `tests/manual/next-day.sh koel` | Tomorrow, now |
 | `tests/manual/token.sh` | A fake token to paste; the secret scan looks for it by itself |
 | `tests/manual/secret-scan.sh koel` | Was any `.env` value or pasted token kept anywhere? |
+| `tests/manual/logs.sh koel` | Where the session transcripts and auto memory of that copy are |
 
 ## Set up (2 min)
 
 🖥
 ```sh
-cd ~/Developer/hackathon2026/never-say-it-twice-starter      # wherever this repo is
+cd never-say-it-twice-starter      # the root of this repo, wherever you cloned it
 tests/manual/setup.sh
 ```
 
@@ -291,16 +292,13 @@ tests/manual/setup.sh koel
 tests/manual/at.sh koel claude --setting-sources project,local --plugin-dir "$PWD/solution"
 ```
 
-Afterwards, auto memory is in:
-```sh
-ls ~/.claude*/projects/$(tests/manual/at.sh koel | tr -c 'A-Za-z0-9\n' '-')/memory/
-```
+🖥 Afterwards, `tests/manual/logs.sh koel` lists what auto memory kept.
 Fail: auto memory keeps "no scope" while the plugin keeps "with a scope", or each keeps its own differently worded copy.
 
 ## When something fails
 
 Note the step, then send me (🖥):
 - `tests/manual/show.sh koel --all`
-- the session transcript: `ls -t ~/.claude*/projects/$(tests/manual/at.sh koel | tr -c 'A-Za-z0-9\n' '-')/*.jsonl | head -1`
+- `tests/manual/logs.sh koel`, and the newest transcript it names.
 
 Keep the copy: it holds the exact state.

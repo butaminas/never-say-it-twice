@@ -25,6 +25,6 @@ for s in $stores; do
   ' "$s" "$all"
 done
 echo "── instruction files changed in the project since the copy was made (+ added, - removed)"
-changes "$p" CLAUDE.md CLAUDE.local.md AGENTS.md .claude ':(glob)**/CLAUDE.md' ':(glob)**/CLAUDE.local.md' ':(glob)**/AGENTS.md' ':(exclude).claude/settings*.json' \
+{ changes "$p" "${INSTR[@]}" ':(exclude).claude/settings*.json'; ignored_instr "$p" ':(exclude).claude/settings*.json'; } \
   | awk '/^\+\+\+ /{f=$2; sub(/^b\//,"",f); print "  " f; next} /^(---|diff|index|new file|@@)/{next} /^[+-]/{print "    " $0}' \
   | grep . || echo "  (none)"

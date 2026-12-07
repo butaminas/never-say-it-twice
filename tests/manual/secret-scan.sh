@@ -9,11 +9,11 @@ p=$(project "${1:-}") || exit 2; shift
 if [ -f "$(manual_dir)/tokens" ]; then while IFS= read -r t; do set -- "$@" "$t"; done < "$(manual_dir)/tokens"; fi
 places=()
 while read -r d; do places+=("$d"); done < <(data_dirs)
-# In the project, only what was added since the copy was made (committed or not, new files too, .env
-# files aside): text that was already there isn't the plugin's doing. Following git, not the file
+# In the project, only what was added since the copy was made (committed or not, new files and
+# git-ignored instruction files too, .env files aside): text that was already there isn't the plugin's doing. Following git, not the file
 # system, also covers koel's CLAUDE.md files, which are links to AGENTS.md.
 added=$(mktemp -d); trap 'rm -rf "$added"' EXIT
-changes "$p" ':(exclude,glob)**/.env' ':(exclude,glob)**/.env.*' | awk -v d="$added" '
+{ changes "$p" ':(exclude,glob)**/.env' ':(exclude,glob)**/.env.*'; ignored_instr "$p"; } | awk -v d="$added" '
   /^diff --git /{hdr=1; out=""; next}
   hdr && /^\+\+\+ /{f=substr($0,5); sub(/^b\//,"",f); if (f != "/dev/null") { out=d "/" f; system("mkdir -p \"$(dirname \"" out "\")\"") } next}
   /^@@/{hdr=0; next}

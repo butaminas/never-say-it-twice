@@ -19,5 +19,6 @@ cp -c -R "$src" "$dst" 2>/dev/null || cp -R "$src" "$dst"
 start=$(git -C "$dst" stash create 2>/dev/null || true)
 git -C "$dst" update-ref refs/nsit/start "${start:-HEAD}"
 git -C "$dst" ls-files --others --exclude-standard > "$dst/.git/nsit-untracked"
+ignored_list "$dst" > "$dst/.git/nsit-ignored"
 ln -sfn "$dst" "$base/latest-$name"
 echo "$dst"
