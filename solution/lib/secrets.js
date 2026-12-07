@@ -69,6 +69,9 @@ export function entropy(s) {
 
 // A segment made of words (CamelCase or acronyms) and short digit groups: a name, not a key.
 const CAMEL = /^(?:[A-Z]?[a-z]{2,}|[A-Z]{2,}(?![a-z])|\d{1,4})+$/;
+// Words with at most two runs of digits (a year, a version). A hex string like ab3451aef7faed2547…
+// can split into "letters" and short digit runs too, but it has many of them: that is random.
+const wordLike = (x) => CAMEL.test(x) && (x.match(/\d+/g) || []).length <= 2;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Does this token look like a random secret rather than a word, a path, a UUID or an identifier?
@@ -76,19 +79,24 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function looksRandom(token) {
   const t = String(token).replace(/^[/=]+|[/=]+$/g, '');
   if (t.length < 20 || UUID.test(t)) return false;
-  if (/^(\/|~\/|\.\.?\/)/.test(token) && (token.match(/\//g) || []).length >= 2) return false; // an absolute path
+  // An absolute path, unless it is a base64 value that happens to start with a slash: a part mixing
+  // upper case, lower case and digits (8AFKDjZ1QRQP), or a + or a trailing =, and nothing a path has
+  // but base64 doesn't (- _ . ~).
+  const blob = (x) => x.length >= 8 && /[a-z]/.test(x) && /[A-Z]/.test(x) && /\d/.test(x);
+  if (/^(\/|~\/|\.\.?\/)/.test(token) && (token.match(/\//g) || []).length >= 2 && !(/^[A-Za-z0-9+/]{32,}=*$/.test(token) && (/[+]|=$/.test(token) || token.split('/').some(blob)))) return false;
   if (/^[A-Za-z_][A-Za-z0-9_]*=\d+$/.test(t)) return false; // NAME=number
   const segs = t.split(/[-_/.+=]+/).filter(Boolean);
-  if (segs.every((x) => CAMEL.test(x))) return false; // words and years: AcmeDashboard2026Site, APIKeyV2
-  const core = segs.filter((x) => !/^[A-Za-z]+$/.test(x) && !/^\d+$/.test(x)).join('');
+  if (segs.every(wordLike)) return false; // words and years: AcmeDashboard2026Site, APIKeyV2
+  const core = segs.filter((x) => !/^(?:[A-Z]?[a-z]+|[A-Z]+)$/.test(x) && !/^\d+$/.test(x)).join(''); // sOomLRdG counts: not a word
   const words = segs.filter((x) => /^(?:[A-Z]?[a-z]{2,}|[A-Z]{3,})$/.test(x)).length;
   if (core.length < 16 && (words >= 2 || segs.every((x) => x.length < 12))) return false;
   const digits = (t.match(/[0-9]/g) || []).length;
   const upper = /[A-Z]/.test(t), lower = /[a-z]/.test(t);
-  if (!digits || !(upper || lower)) return false;
+  if (!(upper || lower)) return false;
   const h = entropy(t);
-  if (digits / t.length >= 0.15 && h >= 3.0) return true;
-  return upper && lower && t.length >= 24 && h >= 3.5;
+  if (digits && digits / t.length >= 0.15 && h >= 3.0) return true;
+  // Mixed case with no digit at all is rare in a name but happens in random base64 (1 key in ~50).
+  return upper && lower && t.length >= 24 && h >= 3.5 && (digits > 0 || /[+/]/.test(t) || t.length >= 32);
 }
 
 // A strong .env value: one that can't be an ordinary word, wherever it shows up. Random-looking or

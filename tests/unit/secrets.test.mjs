@@ -166,3 +166,13 @@ test('secret names', () => {
   for (const n of ['API_KEY', 'DB_PASS', 'JWT_SECRET', 'SECRET_KEY_BASE', 'APP_KEY']) assert.ok(secretEnvName(n), n);
   for (const n of ['AUTHOR_NAME', 'SSH_KEY_PATH', 'SESSION_COOKIE_NAME', 'AUTH_URL', 'DB_PATH']) assert.ok(!secretEnvName(n), n);
 });
+
+test('random values that once read as words or paths: hex with short digit runs, base64 with a slash first or no digit', () => {
+  for (const v of [
+    'pulse_stg_ab34511758aef7faed25474fb42ce4428eef8346',
+    '/8AFKDjZ1QRQP/FI6GoPDt2hbcigJDHv/pcDrEjkRLE=',
+    'JXtcRJLFaFKyZgoLLvz+dBfMmGwQ+U+ybCIjjYfQCSs=',
+    'FM/sOomLRdG/XjDIifOYYC/XO3zj8/XJY/Mq0UarVvU=',
+  ]) assert.ok(looksRandom(v), v);
+  for (const v of ['/Users/someone/.ssh/id_ed25519', '/var/www/MyApp2024/storage/logs', 'AcmeDashboard2026Site', 'release-2026-12-09-hotfix-2']) assert.ok(!looksRandom(v), v);
+});
