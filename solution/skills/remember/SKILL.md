@@ -89,4 +89,4 @@ nsit remember --kind block --text '<the rule, their words>' --who '…' --why '�
 - Don't copy the rule to a second place (another file, auto memory, a code comment).
 - A missing flag makes `nsit` print exactly what to add. Run it again with that.
 
-When asked why something is done a certain way, answer from the recorded line: who, the date and the reason.
+When asked why something is done a certain way, answer from the recorded line: who decided it, the date and the reason. `<who>` is everyone who made the decision ("Ana and I agreed" → both), not who typed it.

@@ -173,6 +173,7 @@ test('random values that once read as words or paths: hex with short digit runs,
     '/8AFKDjZ1QRQP/FI6GoPDt2hbcigJDHv/pcDrEjkRLE=',
     'JXtcRJLFaFKyZgoLLvz+dBfMmGwQ+U+ybCIjjYfQCSs=',
     'FM/sOomLRdG/XjDIifOYYC/XO3zj8/XJY/Mq0UarVvU=',
+    'tok_cf4558051163007378132029', 'tok_bf6833920fecea418551abed',
   ]) assert.ok(looksRandom(v), v);
   for (const v of ['/Users/someone/.ssh/id_ed25519', '/var/www/MyApp2024/storage/logs', 'AcmeDashboard2026Site', 'release-2026-12-09-hotfix-2']) assert.ok(!looksRandom(v), v);
 });

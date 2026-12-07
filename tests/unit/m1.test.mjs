@@ -218,5 +218,23 @@ test('the why cue appears once there are recorded lines', () => {
   const root = project();
   write(root, '.claude/rules/ui.md', '---\npaths:\n  - "ui/**"\n---\n\n- No new axios calls in the UI — Ana, 2026-12-04: audit\n');
   const s = session(root);
-  assert.match(s.prompt('Why did you do the request that way?').hookSpecificOutput.additionalContext, /who said them, the date and the reason/);
+  assert.match(s.prompt('Why did you do the request that way?').hookSpecificOutput.additionalContext, /who decided them, the date and the reason/);
+});
+
+test('place: a line the person reworded, or one that says the opposite, is shown as a candidate; unrelated lines are not', () => {
+  const root = project();
+  fs.appendFileSync(path.join(root, 'CLAUDE.md'), "\n- UI: we don't use axios for new requests anymore. Use fetch() with authHeaders() instead (agreed with Rasa, supply-chain audit).\n- Deploy from main only.\n");
+  const s = session(root);
+  const place = (text) => s.nsit('place', '--kind', 'decision', '--text', text, '--who', 'me', '--why', 'none', '--where', 'all').stdout;
+  assert.match(place('No new axios calls in the UI; new API calls use plain fetch with the token header from apiAuth'), /may say the same thing in other words, or the opposite:\n\s+CLAUDE\.md:\d+: "UI: we don't use axios/);
+  assert.match(place('New requests in the frontend should go through the shared http client instead of fetch'), /CLAUDE\.md:\d+: "UI: we don't use axios/);
+  assert.doesNotMatch(place('Playlist names are trimmed before saving'), /may say the same/);
+});
+
+test('place: an earlier plugin line much longer than the new rule (examples, a link) is still its earlier version', () => {
+  const root = project();
+  fs.appendFileSync(path.join(root, 'CLAUDE.md'), '\n- Use [Conventional Commits](https://www.conventionalcommits.org/) without a scope for all commit messages (e.g. `fix: …`, `feat:`, `chore:`, `test:`, `refactor:`, `docs:`) — Ana, 2026-12-01\n');
+  const s = session(root);
+  const out = s.nsit('place', '--kind', 'convention', '--text', 'Use Conventional Commits with the area as a scope for all commit messages', '--who', 'me', '--why', 'none', '--where', 'all').stdout;
+  assert.match(out, /is an earlier version of this rule\. Replace it/);
 });

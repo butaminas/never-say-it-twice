@@ -14,7 +14,7 @@ import { provenanceLines, rel as relPath, classify } from './native.js';
 import { checkWrite, checkBash, isAutoMemory, NSIT_SAFE, WRITES_KNOWLEDGE } from './guards.js';
 import { bashWrites } from './rules.js';
 import { staleLines, removalLine, noteFailure, noteEdit, noteSuccess, maskedFailure, LESSON_LINE } from './learn.js';
-import { refresh, checkHoldWrite, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping, checkBlock, blockBookkeeping, asksUnblock, UNBLOCK_LINE, contextOut, noteLines } from './enforce.js';
+import { refresh, checkHoldWrite, endedHoldNote, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping, checkBlock, blockBookkeeping, asksUnblock, UNBLOCK_LINE, contextOut, noteLines } from './enforce.js';
 
 const P = 'never-say-it-twice: ';
 // A shell write that changes the project's code (a sed -i fix), not its setup (npm install writing a
@@ -23,7 +23,7 @@ const SETUP_FILE = /(?:^|\/)(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun
 const codeEdit = (p) => p !== '.' && !p.startsWith(':') && !SETUP_FILE.test(p);
 const CUE_LINE = `${P}part of this message may be meant to outlast the current task (a decision, convention, hold, deadline or correction). If so, record it once with the never-say-it-twice:remember skill, with who said it, the date and the reason. A remark that holds for a time ("just for today", "until Friday") outlasts the task: it is a hold. If it only concerns this task, record nothing.`;
 const touchLine = (f) => `${P}part of this message is on the same topic as a line recorded earlier (${f.file}, line ${f.line}). If it changes that line, replace the line in place with the never-say-it-twice:remember skill; don't add a second one. If it says the same, change nothing.`;
-const WHY_LINE = `${P}recorded rules in this project carry who said them, the date and the reason. If the answer rests on one, give all three.`;
+const WHY_LINE = `${P}recorded rules in this project carry who decided them, the date and the reason. If the answer rests on one, give all three: they decided it on that date (not "recorded it").`;
 const STOP_LINE = `${P}the last message read like something meant to outlast this task (a decision, convention, hold, deadline or correction), and nothing was recorded in this turn. If it should last, record it now with the never-say-it-twice:remember skill; don't ask first. A remark that holds for a time ("just for today", "until Friday", "until X is merged") outlasts this task: record it as a hold with that end. If it is already recorded as it stands, or it only concerned this task, say so in one line.`;
 const stopPlaced = (file) => `${P}nsit place named a file and a line (${file}), but that edit was not made in this turn. Make it now, exactly as printed, or say in one line why not.`;
 const listedLine = (url) => `${P}team mode: the team repo ${url} lists this project, so its teammates' rules apply here, but the person hasn't shared this project from this machine: what is recorded stays here (--audience team is refused). If they ask to share it: nsit team connect.`;
@@ -240,8 +240,17 @@ const handlers = {
     });
     remember(res.keys);
     if (res.out) return res.out;
+    const texts = [];
+    try {
+      const e = endedHoldNote({ store, root, cwd: ctx.cwd, file: ti.file_path || ti.notebook_path, told: session.endedTold || [] });
+      if (e) {
+        texts.push(e.text);
+        if (sid && !store.readOnly) store.updateSession(sid, (cur) => { cur.endedTold = [...(cur.endedTold || []), e.id]; });
+      }
+    } catch { /* optional */ }
     const n = dueNotes(store, root, sid, relSubject(root, ctx.cwd, ti.file_path || ti.notebook_path));
-    return n ? contextOut('PreToolUse', n) : null;
+    if (n) texts.push(n);
+    return texts.length ? contextOut('PreToolUse', texts.join('\n')) : null;
   },
 
   PostToolUse(ctx) {

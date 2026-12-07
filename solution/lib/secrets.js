@@ -70,8 +70,9 @@ export function entropy(s) {
 // A segment made of words (CamelCase or acronyms) and short digit groups: a name, not a key.
 const CAMEL = /^(?:[A-Z]?[a-z]{2,}|[A-Z]{2,}(?![a-z])|\d{1,4})+$/;
 // Words with at most two runs of digits (a year, a version). A hex string like ab3451aef7faed2547…
-// can split into "letters" and short digit runs too, but it has many of them: that is random.
-const wordLike = (x) => CAMEL.test(x) && (x.match(/\d+/g) || []).length <= 2;
+// can split into "letters" and short digit runs too, but it has many of them, or a long one: random.
+const HEX = /^(?=.*\d)(?=.*[a-f])[0-9a-f]{16,}$/i; // 16+ hex digits with letters and digits: a hash or key, not words
+const wordLike = (x) => { const runs = x.match(/\d+/g) || []; return CAMEL.test(x) && !HEX.test(x) && runs.length <= 2 && runs.every((r) => r.length <= 8); };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Does this token look like a random secret rather than a word, a path, a UUID or an identifier?

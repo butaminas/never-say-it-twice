@@ -5,7 +5,7 @@ import path from 'node:path';
 import { findSecrets, envNamesIn } from './secrets.js';
 import { localDate } from './render.js';
 import { whoami } from './project.js';
-import { TEMP, MOMENT, TASK, sameTopic, topicScore, rulePart, PROV, matched } from './text.js';
+import { TEMP, MOMENT, TASK, sameTopic, topicScore, rulePart, PROV, matched, tokens } from './text.js';
 import { instructionFiles, readSafe } from './instructions.js';
 import { topFolders, folderOf, ruleFileFor, stripFrontmatterWithOffset } from './native.js';
 import { commands } from './shell.js';
@@ -112,12 +112,43 @@ export function findSameTopic(root, target, text, kind) {
     for (const { n, line } of ruleLines(root, file)) {
       const score = topicScore(line, text);
       const sameCommand = cmds.size && backticked(line).some((c) => cmds.has(c));
-      if (!sameTopic(line, text) && !sameCommand) continue;
+      // A line the plugin wrote that covers nearly all of the new rule's words is its earlier version,
+      // even when it is much longer (examples, a reason): "commit messages … without a scope (e.g. …)".
+      const earlier = PROV.test(line) && score.shared >= 3 && score.ratio >= 0.8;
+      if (!sameTopic(line, text) && !sameCommand && !earlier) continue;
       const rank = score.shared + (sameCommand ? 10 : 0) + (file === target ? 0.5 : 0);
       if (!best || rank > best.rank) best = { file, line: n, text: line, rank, plugin: PROV.test(line), sameCommand };
     }
   }
   return best;
+}
+
+// Looser than findSameTopic, for a hint only: lines a person may have reworded or that may say the
+// opposite ("we don't use axios for new requests anymore…" vs "No new axios calls in the UI…").
+// A line counts when it shares two words with the rule that are rare in the instruction files
+// (axios, fetch), or three words of which one is rare. Code finds candidates; Claude, who reads them, decides.
+export function relatedLines(root, text, skip = null, max = 3) {
+  const want = tokens(rulePart(text));
+  const all = [], seen = new Set();
+  for (const file of instructionFiles(root)) {
+    let real = file;
+    try { real = fs.realpathSync(path.join(root, file)); } catch { /* as listed */ }
+    if (seen.has(real)) continue; // CLAUDE.md as a link to AGENTS.md: one file
+    seen.add(real);
+    for (const { n, line } of ruleLines(root, file)) all.push({ file, line: n, text: line, t: tokens(rulePart(line)) });
+  }
+  const df = new Map();
+  for (const l of all) for (const w of l.t) if (want.has(w)) df.set(w, (df.get(w) || 0) + 1);
+  const rare = (w) => w.length >= 4 && (df.get(w) || 0) <= 2;
+  const out = [];
+  for (const l of all) {
+    if (skip && l.file === skip.file && l.line === skip.line) continue;
+    const shared = [...l.t].filter((w) => want.has(w));
+    const r = shared.filter(rare).length;
+    if (!(r >= 2 || (r >= 1 && shared.length >= 3))) continue;
+    out.push({ ...l, rank: shared.length + r });
+  }
+  return out.sort((a, b) => b.rank - a.rank).slice(0, max);
 }
 
 // Where a new line goes: after the last bullet of the section that holds the most related line, or of
@@ -207,6 +238,14 @@ export function place(opt, { root, envValues = [], now = new Date() }) {
   }
   if (same && same.plugin) out.push(`Also delete line ${same.line} of ${same.file}, the earlier version of this rule.`);
   else if (same) out.push(`Line ${same.line} of ${same.file} may be on the same topic: "${rulePart(same.text).slice(0, 120)}". If the new rule replaces it, edit that line instead of adding one.`);
+  else {
+    const near = relatedLines(root, opt.text);
+    if (near.length) {
+      out.push(`${near.length > 1 ? 'These lines' : 'This line'} may say the same thing in other words, or the opposite:`,
+        ...near.map((l) => `  ${l.file}:${l.line}: "${rulePart(l.text).slice(0, 140)}"`),
+        'If the new rule repeats one, change nothing. If it changes or contradicts one, edit that line instead of adding a new one (keep the person\'s own wording where it still holds).');
+    }
+  }
   out.push("Don't write this rule anywhere else.");
   return { text: out.join('\n') + '\n', target, line, replaces: same };
 }

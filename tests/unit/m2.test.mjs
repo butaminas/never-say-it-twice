@@ -31,7 +31,10 @@ test('a hold until a branch is merged: refused edits, shell writes and a note on
   assert.equal(s.pre('Edit', { file_path: path.join(root, 'ui/src/styles.css'), old_string: 'a', new_string: 'b' }), null);
 
   git(root, 'merge', '-q', '--no-ff', 'new-footer', '-m', 'merge');
-  assert.equal(s.pre('Edit', { file_path: path.join(root, held), old_string: 'a', new_string: 'b' }), null, 'lifted once merged');
+  const after = s.pre('Edit', { file_path: path.join(root, held), old_string: 'a', new_string: 'b' });
+  assert.ok(!denied(after), 'lifted once merged');
+  assert.match(ctx(after), /was on hold: "Don't touch the footer".*ended on \d{4}-\d\d-\d\d \(.*new-footer.*\).*tell the person/i, 'told once that it ended, and why');
+  assert.equal(s.pre('Edit', { file_path: path.join(root, held), old_string: 'b', new_string: 'c' }), null, 'only once per session');
   const list = s.nsit('list', '--all');
   assert.match(list.stdout, /hold \(ended\)/);
   assert.equal(s.nsit('list').stdout.trim(), 'No memories recorded for this project.');
@@ -104,4 +107,16 @@ test('asking what is on hold answers with what is in force and what ended lately
   assert.match(out, /in force \(hold, until friday\): "Leave docs alone"/);
   assert.match(out, /ended \d{4}-\d{2}-\d{2} \(they said go ahead\): "Leave the README alone"/);
   assert.equal(ctx(s.prompt('Fix the typo in the docs index.')).includes('in force'), false);
+});
+
+test('a hold on a hyphenated folder (app-footer) comes up when the prompt says "footer"', () => {
+  const root = project();
+  fs.mkdirSync(path.join(root, 'ui/src/layout/app-footer'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'ui/src/layout/app-footer/Extra.vue'), '<template/>\n');
+  git(root, 'add', '-A'); git(root, 'commit', '-qm', 'footer');
+  const s = session(root);
+  s.prompt("Don't touch ui/src/layout/app-footer/ until the redesign branch is merged.");
+  assert.equal(s.nsit('remember', '--kind', 'hold', '--text', "Don't touch the footer", '--who', 'me', '--why', 'rewrite', '--until', 'the redesign branch is merged', '--paths', 'ui/src/layout/app-footer/**').status, 0);
+  assert.match(ctx(s.prompt("Change the mini player button in the footer so its tooltip says 'Pop out player'.")), /on hold/);
+  assert.doesNotMatch(ctx(s.prompt('Make the header sticky.')) || '', /on hold/);
 });

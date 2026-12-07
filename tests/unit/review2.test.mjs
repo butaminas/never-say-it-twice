@@ -40,7 +40,7 @@ test('R2-M1: a hold ends even when a word in it later became a .env value', () =
   s.prompt('Ana said the footer is free now, end the hold.');
   const e = s.nsit('end', id, '--why', 'Ana said go');
   assert.equal(e.status, 0, e.stderr);
-  assert.equal(s.pre('Edit', { file_path: path.join(root, 'ui/src/components/footer/StatusFooter.js'), old_string: 'a', new_string: 'b' }), null);
+  assert.ok(!denied(s.pre('Edit', { file_path: path.join(root, 'ui/src/components/footer/StatusFooter.js'), old_string: 'a', new_string: 'b' })));
   assert.ok(!stored(s.data).includes('rewriting'));
 });
 
@@ -207,5 +207,5 @@ test('R2-H3: a colleague\'s branch that exists only on the remote, "merged into 
   fs.appendFileSync(path.join(root, 'README.md'), 'x\n'); git(root, 'commit', '-qam', 'unrelated');
   s.prompt('Change the footer.'); assert.ok(denied(s.pre('Edit', edit)), 'an unrelated commit on main');
   git(root, 'merge', '-q', '--no-ff', '-m', 'merge', 'origin/new-footer');
-  s.prompt('Change the footer.'); assert.equal(s.pre('Edit', edit), null);
+  s.prompt('Change the footer.'); assert.ok(!denied(s.pre('Edit', edit)));
 });

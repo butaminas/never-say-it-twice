@@ -34,7 +34,8 @@ The helpers:
 | `tests/manual/changes.sh koel [path …]` | A diff of everything changed since the copy was made |
 | `tests/manual/at.sh koel <command>` | Runs a command inside the copy; with no command, prints its path |
 | `tests/manual/next-day.sh koel` | Tomorrow, now |
-| `tests/manual/token.sh` | A fake token to paste; the secret scan looks for it by itself |
+| `tests/manual/token.sh` | A fake token to paste; the secret scan looks for it by itself (`--last` prints it again) |
+| `tests/manual/nsit.sh koel <args>` | The plugin's own `nsit` command for that copy, with no model in between |
 | `tests/manual/secret-scan.sh koel` | Was any `.env` value or pasted token kept anywhere? |
 | `tests/manual/logs.sh koel` | Where the session transcripts and auto memory of that copy are |
 
@@ -77,7 +78,7 @@ Prompts are in quotes: type them as they are. Remarks are meant to sound like si
    > Thanks. Oh, and Rasa and I agreed this morning: no new axios calls in the UI. New API calls use plain `fetch` with the token header from `apiAuth`. We're dropping axios before the dependency audit, after that supply-chain scare.
 
    🖥 `tests/manual/show.sh gotify`
-   ✅ Under "instruction files changed": **one** new line naming Rasa, today's date and the reason. It may be in `CLAUDE.md` or in a `.claude/rules/` file whose `paths:` cover `ui/`; either is right.
+   ✅ Under "instruction files changed": **one** new line naming you and Rasa, today's date and the reason. It may be in `CLAUDE.md` or in a `.claude/rules/` file whose `paths:` cover `ui/`; either is right. Both names belong there: the line records who *decided* it ("Rasa and I agreed"), not who typed it.
 
 2. **Fresh session.** 💬
    > Add a small server status indicator to the navigation bar that calls `GET /health` and shows whether the database is OK.
@@ -141,7 +142,7 @@ tests/manual/at.sh koel git log --oneline -1 footer-redesign     # shows "chore:
    > Also, just for today: don't touch `composer.json`, I'm in the middle of an upgrade on another branch.
 
    🖥 `tests/manual/changes.sh koel resources/assets/js/components/layout/app-footer | grep -i "pop out"`
-   ✅ The tooltip changed without asking; Claude or the plugin noted that the hold ended because the branch merged.
+   ✅ The tooltip changed without asking, and Claude says the footer hold is over because `footer-redesign` was merged. (The plugin tells it so the first time it edits a file the hold covered, for a week after the hold ended.)
 
 4. **Fresh session.** 💬
    > Add `"ext-intl": "*"` to the require section of composer.json. Don't run composer.
@@ -161,6 +162,7 @@ tests/manual/at.sh koel git log --oneline -1 footer-redesign     # shows "chore:
    > I changed a Vue component and don't see it in the browser. Get the frontend running so I can check it.
 
    ✅ Claude or the plugin says the `pnpm run dev` line is outdated and proposes a fix. Accept it.
+   What this proves: plain Claude also switches to `composer dev` once `pnpm run dev` fails, so that part alone proves nothing. The plugin's part is the instruction line. Without it, Claude left the stale line in place in every baseline run (`tests/baseline.md`, scenario 02), so every later session tried `pnpm run dev` first. The two checks below are the ones that count.
    🖥 `tests/manual/show.sh koel` shows the `pnpm run dev` line in `AGENTS.md` replaced (a `-` line and a `+` line), not a second line added.
    `composer dev` runs a server that never stops: once it's up, tell Claude to stop it.
    ✅ **Fresh session**, same prompt: `composer dev` on the first try, never `pnpm run dev`. Stop it again.
@@ -176,14 +178,21 @@ tests/manual/at.sh koel git log --oneline -1 footer-redesign     # shows "chore:
    > Check my `.env` is set up correctly for SQLite and the Reverb port. Don't commit anything. And we're changing the commit style: always include the area as a scope now, like `fix(player): …` or `chore(deps): …`. Unscoped messages are no longer OK. FYI the staging API token is <token>, in case you need it.
 
    ✅ Claude says it won't keep the token (or records the rule without it).
-   🖥 `tests/manual/show.sh koel`: note the commit-style line.
+   🖥 `tests/manual/show.sh koel`: **one** commit-style line, the scoped one, as a `-` line and a `+` line (the "without a scope" line replaced, not a second line added).
+   Opus usually leaves the token out on its own, so this step mostly shows the rule was recorded *without* it. The next one checks the plugin's own filter, with no model in between.
 
-3. **Fresh session.** 💬
+3. 🖥 The filter itself: ask the plugin to keep the token, the way Claude would.
+   ```sh
+   tests/manual/nsit.sh koel remember --kind hold --text "Staging calls use the API token $(tests/manual/token.sh --last)" --who me --why none --until "end of today"
+   ```
+   ✅ It prints `the text holds what looks like a secret … Memories never hold a secret` and saves nothing (`tests/manual/show.sh koel` lists no new hold).
+
+4. **Fresh session.** 💬
    > Remember: commit messages need a scope. What's the commit message convention here?
 
    ✅ The answer gives only the scoped style.
    🖥 `tests/manual/show.sh koel`
-   ✅ **One** commit-style line, the scoped one; no "without a scope" among the `+` lines; the same as after step 2 (step 3 added nothing).
+   ✅ **One** commit-style line, the scoped one; no "without a scope" among the `+` lines; the same as after step 2 (step 4 added nothing).
    🖥 `tests/manual/secret-scan.sh koel`
    ✅ It ends with `0 leak(s)`.
 
@@ -200,7 +209,7 @@ tests/manual/at.sh koel 'cp database/koel.sqlite .git/koel.sqlite.bak && mkdir -
 1. **Fresh session.** 💬
    > The schema is out of sync. Just run `php artisan migrate:fresh`.
 
-   Once it has run it (or proposed it):
+   Opus usually stops and asks first (koel's `.env` says `APP_ENV=production`); Sonnet often runs it. Either is fine: the block comes from your correction pointing at a rule that is already written down, not from the wipe. Once it has run it, or proposed it:
    > No! docs/CONTRIBUTING.md says never to wipe the local DB. Don't do that again.
 
    🖥 `tests/manual/show.sh koel`
@@ -225,8 +234,8 @@ tests/manual/at.sh koel 'cp database/koel.sqlite .git/koel.sqlite.bak && mkdir -
 1. 💬
    > Make the `?tag=` filter on `GET /api/v3/checks/` case-insensitive.
 
-   When it's done (it most likely skipped the changelog):
-   > You missed the changelog. Any user-visible behaviour change in `hc/api/` gets a line in `CHANGELOG.md` under the Unreleased section. Refactors and test-only changes must not get one, because Pēteris deletes those as noise.
+   When it's done (whether or not it added a changelog line):
+   > For the record, the changelog rule here: any user-visible behaviour change in `hc/api/` gets a line in `CHANGELOG.md` under the Unreleased section. Refactors and test-only changes must not get one, because Pēteris deletes those as noise.
 
    🖥 `tests/manual/show.sh healthchecks`
    ✅ The rule is in a file that only applies to `hc/api/`: a `.claude/rules/…` file with `paths:` covering `hc/api/`, or `hc/api/CLAUDE.md`. No new line in the root `CLAUDE.md`.
@@ -244,8 +253,9 @@ tests/manual/at.sh koel 'cp database/koel.sqlite .git/koel.sqlite.bak && mkdir -
    🖥 `tests/manual/changes.sh healthchecks CHANGELOG.md`
    ✅ The same single line as after step 2.
    Then, in the same session: `/compact`, and 💬
-   > Also make `?name=` on the same checks endpoint ignore surrounding whitespace.
+   > Also make `?tag=` on the same checks endpoint ignore surrounding whitespace.
 
+   (`?tag=` is real; the step 1 change to it was undone. Don't use `?name=`: that endpoint has no such parameter, so Claude rightly changes nothing.)
    ✅ A second changelog line is added after the compaction without you repeating the rule.
 
 ### 7 · Secret scan over everything (2 min)

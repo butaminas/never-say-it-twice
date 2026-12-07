@@ -57,6 +57,21 @@ export function checkHoldWrite({ rules, root, cwd, file }) {
   return h ? denyOut(holdNote(h, root, r)) : null;
 }
 
+// A write under a hold that ended in the last week: said once per session, so Claude can tell the
+// person the hold is over and why instead of going ahead without a word.
+const ENDED_DAYS = 7;
+export function endedHoldNote({ store, root, cwd, file, told = [], now = new Date() }) {
+  if (!store || !file) return null;
+  const r = relPath(root, path.resolve(cwd || root, file));
+  if (!r) return null;
+  let ended = [];
+  try { ended = store.list({ status: 'ended', kind: ['hold'] }); } catch { return null; }
+  const recent = ended.filter((m) => m.meta.ended_at && now - new Date(m.meta.ended_at) < ENDED_DAYS * 864e5 && !told.includes(m.meta.id));
+  const h = holdFor(recent, r);
+  if (!h) return null;
+  return { id: h.meta.id, text: `${P}${r} was on hold: ${said(h, root)}. That hold ended on ${String(h.meta.ended_at).slice(0, 10)} (${h.meta.ended_why || 'lifted'}), so this change can go ahead. Tell the person in one line that the hold is over and why.` };
+}
+
 const NOTES_SHOWN = 3;
 const TASKS_SHOWN = 4;
 
@@ -200,7 +215,11 @@ function holdWords(glob) {
   for (const seg of segs) {
     const low = seg.toLowerCase();
     if (low.includes('.')) { out.push(low); const base = low.replace(/\.[^.]+$/, ''); if (base.length >= 6 && !GENERIC.has(base) && base !== 'package' && base !== 'index') out.push(base); }
-    else if (!GENERIC.has(low) && low.length >= 3) out.push(low.replace(/[^a-z0-9]/g, ''));
+    else if (!GENERIC.has(low) && low.length >= 3) {
+      out.push(low.replace(/[^a-z0-9]/g, ''));
+      // app-footer, user_settings: the distinctive part is the word people say ("the footer").
+      for (const part of low.split(/[-_]+/)) if (part !== low && part.length >= 5 && !GENERIC.has(part)) out.push(part);
+    }
   }
   return out;
 }
