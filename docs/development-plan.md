@@ -1,3 +1,5 @@
+> **Historical design notes, written before and during the build.** Parts were changed or dropped; the README describes what was built.
+
 # Development plan
 
 Status: **agreed direction, revised after Fable's review** (2026-12-05, Sat evening). Deadline Wed 9 Dec 09:00 CET.

@@ -177,3 +177,11 @@ test('random values that once read as words or paths: hex with short digit runs,
   ]) assert.ok(looksRandom(v), v);
   for (const v of ['/Users/someone/.ssh/id_ed25519', '/var/www/MyApp2024/storage/logs', 'AcmeDashboard2026Site', 'release-2026-12-09-hotfix-2']) assert.ok(!looksRandom(v), v);
 });
+
+test('a weak .env value glued to a one-letter flag is still found (mysql -phunter2)', () => {
+  const ev = [{ value: 'hunter2', strong: false }, { value: '4821', strong: false }];
+  for (const t of ['mysql -uroot -phunter2 -e "drop database app"', 'sshpass -phunter2 ssh host', 'redis-cli -a4821 ping']) {
+    assert.ok(findSecrets(t, { envValues: ev }).length, t);
+  }
+  for (const t of ['see issue 4821x', 'v14821', 'x-phunter2']) assert.equal(findSecrets(t, { envValues: ev }).length, 0, t);
+});

@@ -95,7 +95,7 @@ A rule that holds one is refused before it is written; Claude records it without
 | `CLAUDE.md` (or `.claude/CLAUDE.md` if that's where yours is) | Project-wide decisions, conventions and lessons, one line each. Over 200 lines (the limit Claude Code's docs suggest), Claude is asked to edit an existing line or use a folder rule before adding one, and you're told once at startup (again only if it grows by 50 more lines). |
 | `.claude/rules/<folder>.md` | Rules for one folder, with a `paths:` filter |
 
-**It reads, and keeps nothing of:** this session's transcript, which Claude Code writes, only your own messages, so that a reason Claude records for a rule is one you actually gave. A reason you didn't say is refused, and Claude records none instead.
+**It reads, and keeps nothing of:** this session's transcript, which Claude Code writes (its last 16 MB, your own messages only), so that a reason Claude records for a rule is one you actually gave. A reason whose words you never used is refused; Claude records your words, or no reason. A reason given very early in a very long session may fall outside what is read: say it again.
 
 The plugin itself edits instruction and memory files (these, Claude's auto memory for the project, your own `~/.claude` rules) only to replace a secret Claude just added there with `[removed]`.
 
@@ -105,21 +105,23 @@ The plugin itself edits instruction and memory files (these, Claude's auto memor
 |---|---|---|
 | `projects/<key>/project.json` | The project's root path, and the git root commit and origin used to recognise it | Until removed |
 | `projects/<key>/memories/<id>.md` | Holds, task and moment rules, blocks: text, who, when, why, what ends it, status | Until removed |
-| `projects/<key>/sessions/<id>.json` | Per-session bookkeeping: hashes of what this turn did | 3 days |
+| `projects/<key>/sessions/<id>.json` | Per-session bookkeeping: hashes of what this turn did, the instruction file a rule was just placed in, ids of rules already mentioned, and flags. No message text. | 3 days |
 | `projects/<key>/sessions/<id>.lines.json` | Hashes of the lines in your instruction files at each turn's start, so your lines are told from Claude's. Hashes only, no text. | 3 days |
 | `projects/<key>/state/` | Small per-project state: the last branch-merge check per hold, team consent, local changes to team rules, the `CLAUDE.md` length you were last told about | While needed |
 | `projects/<key>/cache/` | An index of the parsed memories (one for the active ones, one for all), so hooks don't reread thousands of files. Never written if it would hold a secret. | Rebuilt when memories change |
 | `hot/<key>` | An empty marker: this project has an active hold (lets file reads skip Node otherwise) | While a hold is active |
 | `cache/`, `node-path` | Project identity cache; the Node path that worked | Until removed |
-| `teams/<id>/repo/` | Team mode only: a clone of each team repo | Until removed |
+| `no-node-notice` | The day the "needs Node 22+" notice was last shown (written by `hooks/run.sh` only when no Node was found) | Until removed |
+| `.lock`, `teams/<id>/lock` | Short-lived lock folders, so two sessions don't write at once | Removed when done |
+| `teams/<id>/repo/`, `README`, `cloning`, `failed` | Team mode only: a clone of each team repo, a note saying what the folder is, a marker while it is being cloned, and the last clone error | Until removed |
 
 Nothing stored holds a command's output, a file's contents or a `.env` value. Memories are plain Markdown with front matter: `nsit list --all` shows them, and you can read or delete them by hand.
 
-**In the session environment:** `CLAUDE_ENV_FILE` gets `NSIT_DATA`, `NSIT_PROJECT_ROOT`, `NSIT_SESSION` (and in team mode `NSIT_MODE`, `NSIT_TEAM_REPO`) and the plugin's `scripts/` on `PATH`, so Claude can run `nsit`.
+**In the session environment:** `CLAUDE_ENV_FILE` gets `NSIT_DATA`, `NSIT_PROJECT_ROOT`, `NSIT_SESSION`, `NSIT_TRANSCRIPT` (the path of this session's transcript, for the reason check above) (and in team mode `NSIT_MODE`, `NSIT_TEAM_REPO`) and the plugin's `scripts/` on `PATH`, so Claude can run `nsit`. Claude's `nsit` recording commands are approved without a permission prompt (`nsit end`, and moving a team rule to just you, still ask), so recording never interrupts you.
 
 ## 🌐 Network
 
-**Solo (the default): none.** The hooks run `git` read-only on your local repository (`rev-parse`, `log`, `status`, `diff`, `merge-base`, `cherry`, `for-each-ref`), with a time limit and prompts off. They never fetch, pull or push. No model or web calls; the secret check runs locally.
+**Solo (the default): none.** The hooks run `git` read-only on your local repository (`rev-parse`, `log`, `status`, `diff`, `show`, `merge-base`, `cherry`, `for-each-ref`, `rev-list`, `symbolic-ref`, `config --get`, `stash show`), with a time limit and prompts off. They never fetch, pull or push. No model or web calls; the secret check runs locally.
 
 **Team mode (only when you turn it on):** `git clone`, `fetch` and `push` to the team repo URLs you configured, nowhere else. Details in [Team mode](#-team-mode-optional).
 
@@ -218,7 +220,7 @@ Measured with `tests/bench/scale.mjs`: a team repo after years of use, 40 projec
 
 - `solution/hooks/hooks.json`: hooks on SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure and Stop, all through `hooks/run.sh` → `lib/hook.js`.
 - `solution/skills/remember/SKILL.md`: how Claude records something: which kind, where it goes, the line format.
-- `solution/scripts/nsit`: the CLI Claude calls: `place`, `remember`, `end`, `list`, `move`, `team`.
+- `solution/scripts/nsit`: the CLI Claude calls: `place`, `remember`, `end`, `list`, `move`, `team`, `status`, `help`.
 - Secret checks: `lib/secrets.js`, `lib/guards.js`, `lib/sweep.js`. Rules and their ends: `lib/rules.js`, `lib/enforce.js`. Learning: `lib/learn.js`, `lib/stale.js`. Team: `lib/team.js`.
 
 Plain JavaScript, no dependencies, no build step.

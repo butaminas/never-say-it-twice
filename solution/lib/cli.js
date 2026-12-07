@@ -30,10 +30,11 @@ const HELP = `nsit: project memory for Claude Code (never-say-it-twice)
   nsit place --kind decision|convention|lesson --text '…' --who '…' [--when '…'] --why '…' --where <folder>|all
       a lesson learned from a failure: --failed '<the command that failed>' instead of --who
       Where a lasting rule goes and the exact line to write. Writes nothing itself.
-  nsit remember --kind hold|task|moment|note --text '…' --who '…' [--when '…'] --why '…'
+  nsit remember --kind hold|task|moment|block|note --text '…' --who '…' [--when '…'] --why '…'
       hold:   --until '<what ends it>' --paths '<glob>[,<glob>]'
-      task:   --task '<the kind of task, in the words people use>' [--trigger '<command>[,<command>]']
-      moment: --before '<command>' --run '<the command that must run first>'
+      task:   --task '<the kind of task, in the words people use>' [--trigger '<command>[,<command>]'] [--until '<when it ends>']
+      moment: --before '<command>' --run '<the command that must run first>' [--until '<when it ends>']
+      block:  --run '<commands that break the rule, comma-separated>' and/or --paths '<files it protects>' [--written '<file that already says so>']
       note:   --about '<topics, comma-separated>'  team mode: a fact the team's other repos must account for
       Keeps a rule that ends or applies only at one moment. The plugin brings it up by itself.
   nsit end <id> --why '…'        a kept rule no longer applies

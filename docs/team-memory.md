@@ -1,3 +1,5 @@
+> **Historical design notes, written before and during the build.** Parts were changed or dropped; the README describes what was built.
+
 # Team memory: design (proposal)
 
 Status: **design agreed, not built.** The user's decisions below override the report where they differ.

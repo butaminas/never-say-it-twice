@@ -314,6 +314,8 @@ function expandToken(text, start, end) {
 }
 
 const isTokenChar = (ch) => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
+// A value glued to a one-letter flag, as command lines pass passwords: mysql -phunter2, redis-cli -a4821.
+const flagGlued = (s, i) => i >= 2 && s[i - 2] === '-' && /[A-Za-z]/.test(s[i - 1]) && !isTokenChar(s[i - 3]) && s[i - 3] !== '-';
 
 // Returns [{start, end, kind}] sorted, merged. envValues: strings (strong) or {value, strong}.
 // scope 'knowledge' (default) also matches weak .env values; scope 'code' doesn't.
@@ -333,7 +335,7 @@ export function findSecrets(text, { envValues = [], scope = 'knowledge', envOnly
     for (const v of weak) {
       let i = s.indexOf(v);
       while (i >= 0) {
-        if (!isTokenChar(s[i - 1]) && !isTokenChar(s[i + v.length])) spans.push([i, i + v.length, 'env']);
+        if ((!isTokenChar(s[i - 1]) || flagGlued(s, i)) && !isTokenChar(s[i + v.length])) spans.push([i, i + v.length, 'env']);
         i = s.indexOf(v, i + 1);
       }
     }
