@@ -92,6 +92,7 @@ const handlers = {
       NSIT_DATA: data,
       NSIT_PROJECT_ROOT: project.root,
       NSIT_SESSION: ctx.input.session_id || null,
+      NSIT_TRANSCRIPT: ctx.input.transcript_path || null, // read by nsit to check a reason was said; never written
       ...(team && !team.error ? { NSIT_MODE: 'team', NSIT_TEAM_REPO: team.url } : {}),
     }, { pathPrepend: scripts });
     try { writeIdentity(data, dir, project); } catch { /* the cache is optional */ }

@@ -9,6 +9,7 @@ import { TEMP, MOMENT, TASK, sameTopic, topicScore, rulePart, PROV, matched, tok
 import { instructionFiles, readSafe, mainFile, mainFileLines, LONG_LINES } from './instructions.js';
 import { topFolders, folderOf, ruleFileFor, stripFrontmatterWithOffset } from './native.js';
 import { commands } from './shell.js';
+import { unsaidWords, unsaidRefusal } from './heard.js';
 
 export class Refusal extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -198,7 +199,7 @@ export const HAND_LINE = 'Never add a `— name, date` ending to a line that has
 
 // --- the whole command ------------------------------------------------------------------------------
 
-export function place(opt, { root, envValues = [], now = new Date() }) {
+export function place(opt, { root, envValues = [], now = new Date(), transcript = null }) {
   const kind = opt.kind;
   if (!['decision', 'convention', 'lesson'].includes(kind)) {
     throw new Refusal(2, 'nsit place: --kind must be decision, convention or lesson. For a hold, a task rule or a moment rule use: nsit remember --kind hold|task|moment');
@@ -209,6 +210,8 @@ export function place(opt, { root, envValues = [], now = new Date() }) {
   if (opt.failed !== undefined && !failed) throw new Refusal(2, "nsit place: --failed takes the command that failed, e.g. --failed 'npm test'");
   if (!failed && (!opt.who || opt.who === true)) throw new Refusal(2, `nsit place: add --who '<who decided or said it>' (me = the person you are talking to; several: 'Ana, me')${kind === 'lesson' ? ", or --failed '<the command that failed>' for a lesson learned from a failure" : ''}`);
   if (!opt.why || opt.why === true) throw new Refusal(2, "nsit place: add --why '<the reason they gave>', or --why none if they gave none");
+  // A lesson's reason comes from the failure and the code, not from the person.
+  if (kind !== 'lesson' && unsaidWords(opt.why, transcript).length) throw new Refusal(2, unsaidRefusal('nsit place', opt.why));
   const date = resolveWhen(opt.when ?? 'today', now);
   if (!date) throw new Refusal(2, `nsit place: --when '${opt.when}' is not a day I can resolve. Use today, yesterday, 'N days ago', a weekday name, or YYYY-MM-DD.`);
   const said = [opt.text, opt.who, opt.why, opt.where, opt.failed].filter((x) => typeof x === 'string').join('\n');

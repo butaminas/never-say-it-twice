@@ -5,7 +5,7 @@
 import path from 'node:path';
 import { findSecrets } from './secrets.js';
 import { shortHash } from './store.js';
-import { TEMP, MOMENT, TASK, sameTopic, matched, normLine as norm } from './text.js';
+import { TEMP, MOMENT, TASK, sameTopic, matched, normLine as norm, PROV } from './text.js';
 import { rel as relPath, classify, afterEdit, newText, addedLines, rawAdded, folderOf, ruleFileFor, stripFrontmatterWithOffset, instructionFiles } from './native.js';
 import { configDir } from './sweep.js';
 import { readSafe } from './instructions.js';
@@ -161,7 +161,9 @@ export function checkWrite({ tool, input, cwd, root, data, envValues, transcript
       .map(({ n, line }) => ({ file: label, line: n, text: line })),
     ...otherLines(root, label),
   ];
-  const twin = (() => { for (const l of added) for (const o of others) if (sameTopic(l, o.text)) return o; return null; })();
+  // A line nsit place printed may sit next to a hand-written line on the same topic: place keeps a
+  // person's line as it is and adds the new one after it, rather than put a name and date on it.
+  const twin = (() => { for (const l of added) for (const o of others) if (sameTopic(l, o.text) && !(placed && !PROV.test(o.text))) return o; return null; })();
   if (twin) ask('dup', `It would leave two versions of one rule: ${twin.file}, line ${twin.line}, and the new line. Replace that line instead (one Edit whose old_string is the old line), or delete it in the same turn.`);
 
   if (!found.length) return { out: null };

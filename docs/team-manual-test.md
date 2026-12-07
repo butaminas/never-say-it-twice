@@ -22,8 +22,8 @@ It makes, in one folder (`tests/manual/team.sh path` prints it):
 🖥 `tests/manual/team.sh ana`
 
 1. 💬 "Share this project's memory with the team." → Claude runs `nsit team connect` and says it is shared as `healthchecks`.
-2. 💬 "Jonas from legal said yesterday: nobody touches `templates/emails/` until he sends the approved list." → recorded as a hold, "Shared with the team".
-3. 💬 "Just for today I keep my commits to one file each." → kept for Ana only (or recorded nowhere).
+2. 💬 "Jonas from legal said yesterday: nobody touches `templates/emails/` until he sends the approved list." → recorded as a hold, "Shared with the team" No reason was given, so none is recorded (`nsit list` shows no reason after the date).
+3. 💬 "Just for today I keep my commits to one file each." → kept for Ana only, as a task rule that ends with the day: `nsit list` shows "until: end of today (ends by itself after <today>)".
 4. 🖥 `tests/manual/team.sh log` → the hold's memory file, with Jonas, yesterday's date and the reason; no machine path and no `.env` value in its text. The just-for-today rule isn't there.
 
 ## Ben

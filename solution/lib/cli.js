@@ -22,6 +22,8 @@ function onPath(prog) {
   return String(process.env.PATH || '').split(path.delimiter).some((d) => { try { return fs.statSync(path.join(d, prog)).isFile(); } catch { return false; } });
 }
 import { splitGlobs, validGlob } from './glob.js';
+import { unsaidWords, unsaidRefusal } from './heard.js';
+import { TEMP } from './text.js';
 
 const HELP = `nsit: project memory for Claude Code (never-say-it-twice)
 
@@ -84,6 +86,14 @@ function markTurn(store, patch) {
   try { store.updateSession(sid, (cur) => { cur.turn = { ...(cur.turn || {}), ...patch }; }); } catch { /* best effort */ }
 }
 
+// When a rule with an end ends, as nsit list shows it.
+function endsWhen(meta) {
+  if (meta.status === 'ended') return `ended ${String(meta.ended_at || '').slice(0, 10)}`;
+  if (meta.branch) return `ends when ${meta.branch} is merged into ${meta.into}${meta.last_day ? ` or after ${meta.last_day}` : ''}`;
+  if (meta.last_day) return `ends by itself after ${meta.last_day}`;
+  return 'ends only with nsit end';
+}
+
 const out = (s) => process.stdout.write(s.endsWith('\n') ? s : s + '\n');
 const err = (s) => process.stderr.write(s.endsWith('\n') ? s : s + '\n');
 
@@ -110,7 +120,7 @@ const commands = {
   place({ opt }) {
     const project = projectHere();
     const store = openStore(project, { push: 'none' });
-    const r = place(opt, { root: project.root, envValues: store.guardValues });
+    const r = place(opt, { root: project.root, envValues: store.guardValues, transcript: process.env.NSIT_TRANSCRIPT || null });
     let hint = '';
     if (store.team) {
       const others = otherProjects(store.team.dir, store.team.names);
@@ -134,12 +144,18 @@ const commands = {
     if (!opt.text || opt.text === true) throw new Refusal(2, "nsit remember: add --text '<the rule in one sentence, in the person's words>'");
     if (!opt.who || opt.who === true) throw new Refusal(2, "nsit remember: add --who '<who said it>' (me = the person you are talking to)");
     if (!opt.why || opt.why === true) throw new Refusal(2, "nsit remember: add --why '<the reason they gave>', or --why none if they gave none");
+    if (unsaidWords(opt.why, process.env.NSIT_TRANSCRIPT || null).length) throw new Refusal(2, unsaidRefusal('nsit remember', opt.why));
     if (KEPT[kind].need.some((k) => !opt[k] || opt[k] === true)) throw new Refusal(2, KEPT[kind].msg);
+    // A task or moment rule said for a while ("just for today") ends like a hold does.
+    if ((kind === 'task' || kind === 'moment') && (!opt.until || opt.until === true)) {
+      const t = TEMP.exec(String(opt.text));
+      if (t) throw new Refusal(2, `nsit remember: this ${kind} rule reads as temporary ("${t[0]}"). Add --until '<when it ends: today, Friday, a branch merged>' so it ends by itself. If it lasts after all, say so in --text.`);
+    }
     if (kind === 'block' && typeof opt.run !== 'string' && typeof opt.paths !== 'string') throw new Refusal(2, KEPT.block.msg);
     const bad = typeof opt.paths === 'string' ? splitGlobs(opt.paths).find((g) => !validGlob(g)) : null;
     if (bad) throw new Refusal(2, `nsit remember: --paths '${bad}' is not a glob I can read. Use folder/**, a file, or {a,b} with both braces.`);
     const all = typeof opt.paths === 'string' ? splitGlobs(opt.paths).find((g) => /^(?:\.\/?|\*+(?:\/\*+)*)$/.test(g.trim())) : null;
-    if (all) throw new Refusal(2, `nsit remember: --paths '${all}' covers every file, so it would stop all work. A ${kind} covers the folders or files it is about; a habit or preference ("keep commits small") is not a ${kind}: if it lasts, it is a convention (nsit place), and if it is only for today, record nothing.`);
+    if (all) throw new Refusal(2, `nsit remember: --paths '${all}' covers every file, so it would stop all work. A ${kind} covers the folders or files it is about; a habit or preference ("keep commits to one file") is not a ${kind}. If it applies to one kind of task, it is a task rule (nsit remember --kind task --task '<e.g. commit>', with --until '<when it ends>' if it is only for a while); if it lasts and applies to all work, it is a convention (nsit place).`);
     const said = resolveWhen(opt.when ?? 'today');
     if (!said) throw new Refusal(2, `nsit remember: --when '${opt.when}' is not a day I can resolve. Use today, yesterday, 'N days ago', a weekday name, or YYYY-MM-DD.`);
     const fields = [opt.text, opt.who, opt.why, opt.until, opt.paths, opt.task, opt.also, opt.before, opt.run, opt.trigger, opt.written, opt.about].filter((x) => typeof x === 'string');
@@ -155,16 +171,16 @@ const commands = {
     if (opt.audience === 'team' && store.team && !store.team.accepted) throw new Refusal(2, `nsit remember: this project isn't shared from this machine yet (${store.team.url} lists it, but the person hasn't said yes). Ask them; if they want it shared, run: nsit team connect. Or record it with --audience me.`);
     meta.audience = store.team && store.team.accepted && opt.audience !== 'me' ? 'team' : 'me';
     let ends = '';
-    if (kind === 'hold') {
+    if (kind === 'hold') meta.paths = splitGlobs(opt.paths);
+    if (['hold', 'task', 'moment'].includes(kind) && typeof opt.until === 'string') {
       meta.until = opt.until;
-      meta.paths = splitGlobs(opt.paths);
       const parsed = parseUntil(opt.until, { root: project.root });
       if (parsed.invalid) throw new Refusal(2, `nsit remember: ${parsed.invalid} is not a date. Write it as YYYY-MM-DD.`);
       Object.assign(meta, parsed);
       ends = meta.branch ? ` It ends by itself once ${meta.branch} is merged into ${meta.into}${meta.last_day ? ` or after ${meta.last_day}` : ''}.`
         : meta.last_day ? ` It ends by itself after ${meta.last_day}.`
         : ` I can't tell when "${opt.until}" is over, so it stays until: nsit end <id> --why '…'.`;
-      if (conditionMet(meta, { root: project.root })) throw new Refusal(2, `nsit remember: "${opt.until}" is already the case, so the hold would end at once. Check the condition (a branch name as git knows it, a day still to come).`);
+      if (conditionMet(meta, { root: project.root })) throw new Refusal(2, `nsit remember: "${opt.until}" is already the case, so the ${kind} rule would end at once. Check the condition (a branch name as git knows it, a day still to come).`);
     }
     if (kind === 'task') {
       if (!taskWords(opt.task).length) throw new Refusal(2, `nsit remember: --task '${opt.task}' has no word I can match a request against. Name the task as people ask for it, e.g. --task 'cut a release' --also 'ship, publish a version'.`);
@@ -291,9 +307,10 @@ const commands = {
     if (!items.length && !native.length) { out('No memories recorded for this project.'); return 0; }
     const me = whoami(project.root);
     for (const { meta, body } of items) {
-      const extra = meta.kind === 'hold' ? ` until: ${meta.until}; covers ${(meta.paths || []).join(', ')}`
-        : meta.kind === 'task' ? ` for: ${meta.task}`
-        : meta.kind === 'moment' ? ` before: ${meta.before}`
+      const until = meta.until ? `; until: ${meta.until} (${endsWhen(meta)})` : '';
+      const extra = meta.kind === 'hold' ? ` covers ${(meta.paths || []).join(', ')}${until}`
+        : meta.kind === 'task' ? ` for: ${meta.task}${until}`
+        : meta.kind === 'moment' ? ` before: ${meta.before}${until}`
         : meta.kind === 'note' ? ` about: ${meta.about}${meta.repo ? `; from ${meta.repo}` : ''}`
         : meta.kind === 'block' ? ` ${meta.state === 'active' ? 'blocks' : 'watches'}: ${[...(meta.run || []), ...(meta.paths || [])].join(', ')}` : '';
       const who = store.team ? (meta.audience === 'team' ? '  [team]' : '  [just you]') : '';

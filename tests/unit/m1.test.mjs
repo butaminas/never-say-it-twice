@@ -271,9 +271,14 @@ test('place: a hand-written line never gets the plugin\'s ending', () => {
   fs.appendFileSync(path.join(root, 'CLAUDE.md'), '\n- Run the tests with `npm test`.\n');
   const s = session(root);
   // Same command as a hand-written line: that line stays, the lesson goes after it.
+  s.prompt('The tests failed until the UI was built; remember that.');
   const lesson = s.nsit('place', '--kind', 'lesson', '--text', 'Run `npm run build:ui` before `npm test`', '--failed', 'npm test', '--why', 'the server loads ui/build at import').stdout;
   assert.match(lesson, /written by hand: leave it as it is\. Add this line right after it/);
   assert.doesNotMatch(lesson, /Replace it|old: /);
+  // The edit it asks for goes through: the duplicate guard doesn't fight a line place printed.
+  const added = lesson.match(/^- Run `npm run build:ui`.*$/m)[0];
+  const edit = { file_path: path.join(root, 'CLAUDE.md'), old_string: '- Run the tests with `npm test`.', new_string: '- Run the tests with `npm test`.\n' + added };
+  assert.ok(!denied(s.pre('Edit', edit)));
   // A reworded or contradicting hand-written line: edit its words, add no ending.
   fs.appendFileSync(path.join(root, 'CLAUDE.md'), "- UI: we don't use axios for new requests anymore. Use fetch() with authHeaders() instead.\n");
   const decision = s.nsit('place', '--kind', 'decision', '--text', 'New requests in the frontend should go through the shared http client instead of fetch', '--who', 'me', '--why', 'none', '--where', 'all').stdout;

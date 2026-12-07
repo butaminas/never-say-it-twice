@@ -24,6 +24,8 @@ export const STRONG = [
   /\byou (?:missed|forgot|skipped|ignored|keep (?:doing|forgetting|breaking|adding|using))\b/i,
   /\b(?:i|we) (?:already )?(?:told|asked) you\b|\bnot again\b|\bhow many times\b|\bstop (?:doing|using|adding|running|touching|writing)\b/i,
   /\bremember(?: that|:)|\bfor the record\b|\bmake a note\b|\bfor future reference\b|\bone more thing for\b/i,
+  // A rule for a while, not only for this task: "just for today I keep commits to one file".
+  /\b(?:just|only) for (?:today|tonight|this week|the rest of the (?:day|week))\b|\b(?:today|tonight|this week) only\b/i,
 ];
 
 export const SOFT = [

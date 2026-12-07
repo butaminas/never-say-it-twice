@@ -19,7 +19,7 @@ export function refresh(store, root, now = new Date()) {
   let cache = {}, before = '{}';
   try { cache = store.getState('branches', {}); before = JSON.stringify(cache); } catch { /* none */ }
   for (const m of store.list({ kind: KEPT })) {
-    if (m.meta.kind === 'hold') {
+    if (m.meta.kind === 'hold' || (m.meta.until && (m.meta.kind === 'task' || m.meta.kind === 'moment'))) {
       const done = conditionMet(m.meta, { root, now, cache });
       if (done) {
         if (!store.readOnly) { try { store.end(m.meta.id, { by: 'never-say-it-twice', why: done }); } catch { /* next time */ } }
@@ -249,13 +249,13 @@ export function promptLines({ rules, root, prompt, store = null, now = new Date(
     const recent = [];
     if (store) {
       try {
-        for (const m of store.list({ status: 'ended', kind: ['hold', 'block'] })) {
+        for (const m of store.list({ status: 'ended', kind: ['hold', 'block', 'task', 'moment'] })) {
           if (m.meta.ended_at && now - new Date(m.meta.ended_at) < 14 * 864e5) recent.push(m);
         }
       } catch { /* none */ }
     }
     if (kept.length || recent.length) {
-      const what = (m) => m.meta.kind === 'hold' ? `until ${String(m.meta.until).replace(/^\s*(?:until|till)\s+/i, '')}` : m.meta.kind === 'task' ? `for ${m.meta.task}` : m.meta.kind === 'moment' ? `before \`${m.meta.before}\`` : 'blocked';
+      const what = (m) => m.meta.kind === 'hold' ? `until ${String(m.meta.until).replace(/^\s*(?:until|till)\s+/i, '')}` : m.meta.kind === 'task' ? `for ${m.meta.task}${m.meta.until ? `, ${m.meta.until}` : ''}` : m.meta.kind === 'moment' ? `before \`${m.meta.before}\`${m.meta.until ? `, ${m.meta.until}` : ''}` : 'blocked';
       const rows = [
         ...kept.slice(0, 12).map((m) => `- in force (${m.meta.kind}, ${what(m)}): ${said(m, root)}`),
         ...recent.slice(-5).map((m) => `- ended ${String(m.meta.ended_at).slice(0, 10)} (${m.meta.ended_why || 'lifted'}): "${m.body.split('\n')[0]}"`),

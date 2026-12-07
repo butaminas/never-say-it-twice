@@ -7,7 +7,8 @@ description: Record what should outlast this task. Use when the person, in passi
 
 Record it now, in this turn, without asking first: the person sees the edit and can undo it.
 Never record a secret (a key, token, password or `.env` value), even when the person says it in passing. Tell them the value isn't kept. Record the rest only if it still says something useful without it, naming the secret instead ("the staging DB password").
-If it only matters for the task at hand, or it is already recorded as it stands, record nothing and say so in one line. A remark that holds for a time ("just for today", "until Friday") is not only for the task at hand: it is a hold, ending then.
+If it only matters for the task at hand, or it is already recorded as it stands, record nothing and say so in one line. A remark that holds for a time ("just for today", "until Friday") is not only for the task at hand: it is a hold, ending then (a task or moment rule said for a while gets the same `--until`).
+`--why` is the reason the person gave, in their words. If they gave none, `--why none`. Never supply one yourself, however obvious it seems: a guess comes back later as their reason. nsit refuses a reason that isn't in what they said.
 
 ## 1. Pick the kind
 
@@ -25,7 +26,7 @@ If it only matters for the task at hand, or it is already recorded as it stands,
 ## 2. Lasting kinds (decision, convention, lesson): ask where it goes, then make the edit
 
 ```
-nsit place --kind decision --text '<the rule, one sentence, their words>' --who '<names; me = the person you are talking to>' --when '<today | yesterday | YYYY-MM-DD>' --why '<their reason, or none>' --where '<folder, or all>'
+nsit place --kind decision --text '<the rule, one sentence, their words>' --who '<names; me = the person you are talking to>' --when '<today | yesterday | YYYY-MM-DD>' --why '<the reason they said, or none>' --where '<folder, or all>'
 ```
 
 - Use single quotes around each value.
@@ -48,11 +49,11 @@ A line with no `— <who>, <date>` ending was written by a person. Never add one
 
 ```
 nsit remember --kind hold --text '…' --who '…' --when '…' --why '…' --until '<what ends it>' --paths '<folder>/**'
-nsit remember --kind task --text '…' --who '…' --why '…' --task '<the kind of task, in the words people use>' --also '<other ways people ask for it, comma-separated>' --trigger '<command that does it, e.g. git tag>'
-nsit remember --kind moment --text '…' --who '…' --why '…' --before '<command, e.g. git commit>' --run '<command that must run first>'
+nsit remember --kind task --text '…' --who '…' --why '…' --task '<the kind of task, in the words people use>' --also '<other ways people ask for it, comma-separated>' --trigger '<command that does it, e.g. git tag>' [--until '<when it ends>']
+nsit remember --kind moment --text '…' --who '…' --why '…' --before '<command, e.g. git commit>' --run '<command that must run first>' [--until '<when it ends>']
 ```
 
-- `--until`: what ends it, in plain words, with the branch name as git knows it ("the new-header branch is merged") or the day ("end of today", "until friday").
+- `--until`: what ends it (a hold always has one; a task or moment rule only when it was said for a while: "just for today" → `--until 'end of today'`), in plain words, with the branch name as git knows it ("the new-header branch is merged") or the day ("end of today", "until friday").
 - `--paths`: the files or folders it covers (globs, comma-separated; a single file is fine).
 - `--task`, `--also`: a request gets the rule when it has every word of `--task` or of one `--also` wording ("cut a release" / "ship, publish a version, tag a version").
 - `--before`: the command itself (`git commit`, not "any commit"); `--run` may chain steps with `&&`, and all of them must run.
