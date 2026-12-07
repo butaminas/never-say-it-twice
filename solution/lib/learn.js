@@ -17,7 +17,7 @@ export function staleLines(root, max = 5) {
   if (!found.length) return null;
   const lines = found.slice(0, max).map(describe);
   const more = found.length > max ? ` (and ${found.length - max} more)` : '';
-  return `${P}some project instructions no longer match the code${more}:\n${lines.map((l) => `- ${l}`).join('\n')}\nUse what the code has now. When a task touches one of these, correct that line in place (keep what it means, change what moved) and tell the person.`;
+  return `${P}some project instructions no longer match the code${more}:\n${lines.map((l) => `- ${l}`).join('\n')}\nUse what the code has now. When a task touches one of these, correct that line in place (keep what it means, change what moved; keep its ending if it has one, and add none if it hasn't: a person wrote it) and tell the person.`;
 }
 
 export function removalLine(root, command, output) {
@@ -30,7 +30,7 @@ export function removalLine(root, command, output) {
   const hits = linesRecommending(root, command);
   if (!hits.length) return null;
   const where = hits.slice(0, 3).map((h) => `${h.file} line ${h.line}`).join(', ');
-  return `${P}the output says this command was removed or replaced, and ${where} still recommends it. Tell the person, use what replaced it, and correct that line in place (no second line).`;
+  return `${P}the output says this command was removed or replaced, and ${where} still recommends it. Tell the person, use what replaced it, and correct that line in place (no second line; add no \`— name, date\` ending to a line that has none: a person wrote it).`;
 }
 
 const READERS = new Set(['ls', 'cat', 'grep', 'rg', 'find', 'head', 'tail', 'which', 'type', 'command', 'test', '[', 'diff', 'git', 'echo', 'printf', 'stat', 'file', 'wc', 'curl', 'nsit', 'pwd', 'sed', 'awk', 'jq', 'sort', 'uniq', 'cut', 'tr', 'date', 'whoami', 'env', 'printenv', 'less', 'tree', 'du', 'df', 'ps', 'lsof', 'open', 'man']);
@@ -145,4 +145,4 @@ export function maskedFailure(command, output) {
   return PIPED.test(String(command)) && FAILED.some((re) => re.test(String(output || '')));
 }
 
-export const LESSON_LINE = `${P}a command failed in this turn and then worked once it was run differently (a step first, a variable set), with no code changed in between. If that is how this project works, record it as a lesson with the never-say-it-twice:remember skill: the step, and the command it must come before, as a plain rule with no condition the next session can't check (not "on a fresh checkout"), with the reason and without any value from the output, so the next session doesn't hit the same failure. If it was a one-off, say so in one line.`;
+export const LESSON_LINE = `${P}a command failed in this turn and then worked once it was run differently (a step first, a variable set), with no code changed in between. If that is how this project works, record it as a lesson with the never-say-it-twice:remember skill, with --failed '<the command that failed>': the step, and the command it must come before, as a plain rule with no condition the next session can't check (not "on a fresh checkout"), with the reason and without any value from the output, so the next session doesn't hit the same failure. If it was a one-off, say so in one line.`;

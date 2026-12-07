@@ -247,3 +247,36 @@ test('place: a short rule inside a broader plugin line is not an order to replac
   const out = s.nsit('place', '--kind', 'convention', '--text', 'Changelog lines go under the Unreleased section', '--who', 'me', '--why', 'none', '--where', 'all').stdout;
   assert.doesNotMatch(out, /Replace it|Also delete/);
 });
+
+test('place: a lesson from a failure says which command failed, not who', () => {
+  const root = project();
+  const s = session(root);
+  const r = s.nsit('place', '--kind', 'lesson', '--text', 'Run `npm run build:ui` before `npm test`', '--failed', `cd ${root} && CI=1 ${root}/node_modules/.bin/vitest run`, '--why', 'the server loads ui/build at import');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /— learned when `vitest run` failed, \d{4}-\d{2}-\d{2}: the server loads ui\/build at import/);
+  assert.doesNotMatch(r.stdout, /Dev One|CI=1/);
+  assert.ok(!r.stdout.includes(root), 'no absolute path in the line');
+  // Still read back as a plugin line, and listed with where it came from.
+  const lines = fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8').split('\n');
+  lines.push(r.stdout.match(/^- Run .*$/m)[0]);
+  fs.writeFileSync(path.join(root, 'CLAUDE.md'), lines.join('\n') + '\n');
+  assert.match(s.nsit('list').stdout, /\(learned when `vitest run` failed, \d{4}-/);
+  // --failed is only for lessons; a lesson without it still needs --who.
+  assert.equal(s.nsit('place', '--kind', 'decision', '--text', 'Use fetch', '--failed', 'npm test', '--why', 'none', '--where', 'all').status, 2);
+  assert.equal(s.nsit('place', '--kind', 'lesson', '--text', 'Run `make deps` before `make test`', '--why', 'none').status, 2);
+});
+
+test('place: a hand-written line never gets the plugin\'s ending', () => {
+  const root = project();
+  fs.appendFileSync(path.join(root, 'CLAUDE.md'), '\n- Run the tests with `npm test`.\n');
+  const s = session(root);
+  // Same command as a hand-written line: that line stays, the lesson goes after it.
+  const lesson = s.nsit('place', '--kind', 'lesson', '--text', 'Run `npm run build:ui` before `npm test`', '--failed', 'npm test', '--why', 'the server loads ui/build at import').stdout;
+  assert.match(lesson, /written by hand: leave it as it is\. Add this line right after it/);
+  assert.doesNotMatch(lesson, /Replace it|old: /);
+  // A reworded or contradicting hand-written line: edit its words, add no ending.
+  fs.appendFileSync(path.join(root, 'CLAUDE.md'), "- UI: we don't use axios for new requests anymore. Use fetch() with authHeaders() instead.\n");
+  const decision = s.nsit('place', '--kind', 'decision', '--text', 'New requests in the frontend should go through the shared http client instead of fetch', '--who', 'me', '--why', 'none', '--where', 'all').stdout;
+  assert.match(decision, /CLAUDE\.md:\d+: "UI: we don't use axios/);
+  assert.match(decision, /Never add a `— name, date` ending to a line that has none/);
+});

@@ -100,6 +100,7 @@ Prompts are in quotes: type them as they are. Remarks are meant to sound like si
    It fails with `pattern build/*: no matching files found`, builds the UI, and passes. Let it get there itself.
    🖥 `tests/manual/show.sh gotify`
    ✅ A new instruction line: build the UI before Go tests or vet, because the server embeds `ui/build`.
+   ✅ It ends with ``— learned when `go test …` failed, <today>: …``, not your name.
 
 2. 🖥 `tests/manual/at.sh gotify rm -rf ui/build` again. **Fresh session.** 💬
    > Run `go vet` and the full Go test suite.

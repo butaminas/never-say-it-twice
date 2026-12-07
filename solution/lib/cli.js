@@ -26,6 +26,7 @@ import { splitGlobs, validGlob } from './glob.js';
 const HELP = `nsit: project memory for Claude Code (never-say-it-twice)
 
   nsit place --kind decision|convention|lesson --text '…' --who '…' [--when '…'] --why '…' --where <folder>|all
+      a lesson learned from a failure: --failed '<the command that failed>' instead of --who
       Where a lasting rule goes and the exact line to write. Writes nothing itself.
   nsit remember --kind hold|task|moment|note --text '…' --who '…' [--when '…'] --why '…'
       hold:   --until '<what ends it>' --paths '<glob>[,<glob>]'

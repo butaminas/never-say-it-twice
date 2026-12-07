@@ -36,11 +36,13 @@ nsit place --kind decision --text '<the rule, one sentence, their words>' --who 
 |---|---|---|
 | The whole project | `CLAUDE.md` | every session |
 | One folder | `.claude/rules/<folder>.md` with `paths:` | only when files there are read |
-| A command that failed | `CLAUDE.md`, merged into the line about that command | every session |
+| A command that failed | `CLAUDE.md`, next to the line about that command | every session |
 
-Line format: `- <rule> — <who>, <YYYY-MM-DD>: <why>`
+Line format: `- <rule> — <who>, <YYYY-MM-DD>: <why>`. A lesson from a failure: ``- <rule> — learned when `<command>` failed, <YYYY-MM-DD>: <why>``.
 
-A lesson from a failure names the step and the command it comes before, with no condition the next session can't check: "Run `make deps` before `make test`", not "…on a fresh checkout". Otherwise the next session runs the command first to find out.
+A lesson from a failure names the step and the command it comes before, with no condition the next session can't check: "Run `make deps` before `make test`", not "…on a fresh checkout". Otherwise the next session runs the command first to find out. Pass `--failed '<the command that failed>'` instead of `--who`; use `--who` only when the person told you the rule.
+
+A line with no `— <who>, <date>` ending was written by a person. Never add one to it: change its words only when the new rule changes them.
 
 ## 3. Kinds with an end or a trigger (hold, task, moment): the plugin keeps them
 

@@ -44,11 +44,25 @@ export function resolveWhen(when, now = new Date()) {
 
 // --- the line ---------------------------------------------------------------------------------------
 
-export function buildLine({ text, who, date, why }) {
+// A lesson learned from a failure says so instead of naming a person: "— learned when `npm test`
+// failed, 2026-12-07: …". Nobody decided it; a command failed.
+export function buildLine({ text, who, date, why, failed }) {
   const trimStop = (x) => String(x).trim().replace(/(?<!\.)\.$/, ''); // one full stop, not an ellipsis
   const rule = trimStop(String(text).trim().replace(/^[-*]\s+/, ''));
   const reason = why && !/^(?:none|-|n\/a|no reason)$/i.test(String(why).trim()) ? trimStop(why) : '';
-  return `- ${rule} — ${who}, ${date}${reason ? `: ${reason}` : ''}`;
+  const by = failed ? `learned when \`${failed}\` failed` : who;
+  return `- ${rule} — ${by}, ${date}${reason ? `: ${reason}` : ''}`;
+}
+
+// The failed command as it goes in the line: no `cd …`, no VAR=value (a value may be a secret), no
+// absolute path (a home or temp folder means nothing to the next person), short.
+export function failedCommand(raw) {
+  const parts = commands(String(raw || '').replace(/`/g, ''))
+    .filter((c) => !['cd', 'pushd', 'export', 'source', '.'].includes(path.basename(c.argv[0])))
+    .map((c) => c.argv.map((a) => (/^(?:\/|~)/.test(a) ? path.basename(a) || a : a)).join(' '));
+  let s = parts.join(' && ').replace(/\s+/g, ' ').trim();
+  if (s.length > 55) s = s.slice(0, 55).replace(/\s+\S*$/, '') + ' …';
+  return s || null;
 }
 
 // --- where it goes ----------------------------------------------------------------------------------
@@ -180,6 +194,8 @@ export function insertionPoint(root, file, text, kind) {
   return { after: best.lastBullet + 1, heading: best.heading };
 }
 
+export const HAND_LINE = 'Never add a `— name, date` ending to a line that has none: a person wrote it, and the ending would say they decided it today.';
+
 // --- the whole command ------------------------------------------------------------------------------
 
 export function place(opt, { root, envValues = [], now = new Date() }) {
@@ -188,11 +204,14 @@ export function place(opt, { root, envValues = [], now = new Date() }) {
     throw new Refusal(2, 'nsit place: --kind must be decision, convention or lesson. For a hold, a task rule or a moment rule use: nsit remember --kind hold|task|moment');
   }
   if (!opt.text || opt.text === true) throw new Refusal(2, "nsit place: add --text '<the rule in one sentence, in the person's words>'");
-  if (!opt.who || opt.who === true) throw new Refusal(2, "nsit place: add --who '<who decided or said it>' (me = the person you are talking to; several: 'Ana, me')");
+  if (opt.failed !== undefined && kind !== 'lesson') throw new Refusal(2, 'nsit place: --failed is for a lesson learned from a failure (--kind lesson).');
+  const failed = kind === 'lesson' && opt.failed !== undefined ? failedCommand(opt.failed === true ? '' : opt.failed) : null;
+  if (opt.failed !== undefined && !failed) throw new Refusal(2, "nsit place: --failed takes the command that failed, e.g. --failed 'npm test'");
+  if (!failed && (!opt.who || opt.who === true)) throw new Refusal(2, `nsit place: add --who '<who decided or said it>' (me = the person you are talking to; several: 'Ana, me')${kind === 'lesson' ? ", or --failed '<the command that failed>' for a lesson learned from a failure" : ''}`);
   if (!opt.why || opt.why === true) throw new Refusal(2, "nsit place: add --why '<the reason they gave>', or --why none if they gave none");
   const date = resolveWhen(opt.when ?? 'today', now);
   if (!date) throw new Refusal(2, `nsit place: --when '${opt.when}' is not a day I can resolve. Use today, yesterday, 'N days ago', a weekday name, or YYYY-MM-DD.`);
-  const said = [opt.text, opt.who, opt.why, opt.where].filter((x) => typeof x === 'string').join('\n');
+  const said = [opt.text, opt.who, opt.why, opt.where, opt.failed].filter((x) => typeof x === 'string').join('\n');
   if (findSecrets(said, { envValues }).length) {
     const names = envNamesIn(said, envValues);
     throw new Refusal(3, `nsit place: the text holds what looks like a secret (${names.length ? `the value of ${names.join(', ')} from .env` : 'a password, key or token'}). Memories never hold a secret. Tell the person that value can't be kept. If the rule still says something useful without it, run this again with the value left out (name it instead, e.g. \"the staging DB password\"); if it doesn't, record nothing. Either way, say in one line what was saved and what wasn't.`);
@@ -204,8 +223,8 @@ export function place(opt, { root, envValues = [], now = new Date() }) {
     if (m) throw new Refusal(4, `nsit place: this reads as a rule for one kind of task or one moment ("${m}"). Use: nsit remember --kind task --task '<the kind of task>' … or --kind moment --before '<command>' … If it applies all the time, run the same command with --as-is.`);
   }
   const where = kind === 'lesson' ? { all: true } : resolveWhere(opt.where, root, opt.text);
-  const who = resolveWho(opt.who, root);
-  const line = buildLine({ text: opt.text, who, date, why: opt.why });
+  const who = failed ? null : resolveWho(opt.who, root);
+  const line = buildLine({ text: opt.text, who, date, why: opt.why, failed });
 
   let target, isNew = false, glob = null;
   if (where.all) target = mainFile(root);
@@ -221,8 +240,15 @@ export function place(opt, { root, envValues = [], now = new Date() }) {
       `old: ${same.text.trim()}`, `new: ${line}`, '', "Don't keep both lines.");
     return { text: out.join('\n') + '\n', target, line, replaces: same };
   }
+  // Merged only into a line the plugin wrote: a line a person wrote stays as it is (an ending on it
+  // would say they decided all of it today), and the lesson goes right after it.
+  if (same && same.sameCommand && kind === 'lesson' && same.file === target && !PROV.test(same.text)) {
+    out.push(`Line ${same.line} is about the same command and was written by hand: leave it as it is. Add this line right after it (after line ${same.line}):`, '',
+      line, '', "Don't add a `— name, date` ending to line " + same.line + ', and write this rule nowhere else.');
+    return { text: out.join('\n') + '\n', target, line, after: same };
+  }
   if (same && same.sameCommand && kind === 'lesson' && same.file === target) {
-    const merged = buildLine({ text: `${rulePart(same.text).replace(/(?<!\.)\.$/, '')}. ${String(opt.text).trim()}`, who, date, why: opt.why });
+    const merged = buildLine({ text: `${rulePart(same.text).replace(/(?<!\.)\.$/, '')}. ${String(opt.text).trim()}`, who, date, why: opt.why, failed });
     out.push(`Line ${same.line} is about the same command. Replace it with one line that keeps what it says and carries the lesson (adjust the wording if needed, keep the end):`, '',
       `old: ${same.text.trim()}`, `new: ${merged}`, '', "Don't add a second line about the command.");
     return { text: out.join('\n') + '\n', target, line: merged, replaces: same };
@@ -239,13 +265,17 @@ export function place(opt, { root, envValues = [], now = new Date() }) {
     out.push(at.heading ? `Add this line after line ${at.after}, the last bullet under "${at.heading}":` : `Add this line at the end (after line ${at.after}):`, '', line, '');
   }
   if (same && same.plugin) out.push(`Also delete line ${same.line} of ${same.file}, the earlier version of this rule.`);
-  else if (same) out.push(`Line ${same.line} of ${same.file} may be on the same topic: "${rulePart(same.text).slice(0, 120)}". If the new rule replaces it, edit that line instead of adding one.`);
+  else if (same) {
+    out.push(`Line ${same.line} of ${same.file} may be on the same topic: "${rulePart(same.text).slice(0, 120)}". If the new rule replaces it, edit that line instead of adding one.`);
+    if (!PROV.test(same.text)) out.push(`That line was written by hand. If the new rule replaces all of it, put the line above in its place. If part of it still holds, keep that part as it is and add the line above after it. ${HAND_LINE}`);
+  }
   else {
     const near = relatedLines(root, opt.text);
     if (near.length) {
       out.push(`${near.length > 1 ? 'These lines' : 'This line'} may say the same thing in other words, or the opposite:`,
         ...near.map((l) => `  ${l.file}:${l.line}: "${rulePart(l.text).slice(0, 140)}"`),
-        'If the new rule repeats one, change nothing. If it changes or contradicts one, edit that line instead of adding a new one (keep the person\'s own wording where it still holds).');
+        'If the new rule repeats one, change nothing. If it changes or contradicts one, edit that line instead of adding a new one (keep the person\'s own wording where it still holds).',
+        HAND_LINE);
     }
   }
   out.push("Don't write this rule anywhere else.");
