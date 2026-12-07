@@ -1,5 +1,6 @@
 {
   "name": "never-say-it-twice",
+  "description": "One plugin, never-say-it-twice: project memory for Claude Code. Say a decision once and it is kept with who, when and why, in the right file or folder; rules end when their condition is met; lessons from failures stick; and a rule that keeps getting broken is blocked. No secrets are ever stored. Solo or shared with a team through git.",
   "owner": { "name": "Mindaugas Kristutis" },
   "plugins": [
     {
