@@ -2,10 +2,10 @@
 # Pretend it's tomorrow (or N days later) for one project: every date the plugin kept for it moves
 # back N days, so "just for today" and "until Friday" can be checked without waiting.
 # Solo memories only (a team's shared rules are left alone). Run it between sessions.
-#   tests/manual/next-day.sh <project folder> [days, default 1]
+#   tests/manual/next-day.sh koel [days, default 1]
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
-p=$1; days=${2:-1}
+p=$(project "${1:-}") || exit 2; days=${2:-1}
 stores=$(stores_for "$p")
 [ -n "$stores" ] || { echo "No store for this project yet." >&2; exit 1; }
 for s in $stores; do

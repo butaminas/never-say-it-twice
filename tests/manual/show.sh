@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# What the plugin keeps for a project, and which instruction files Claude changed in it.
-#   tests/manual/show.sh <project folder> [--all]   (--all: ended rules too)
+# What the plugin keeps for a project, and which instruction files Claude changed in it (AGENTS.md too:
+# koel's CLAUDE.md files are links to it).
+#   tests/manual/show.sh koel [--all]     (--all: ended rules too; a folder works instead of a name)
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
-p=$1; all=${2:-}
+p=$(project "${1:-}") || exit 2; all=${2:-}
+echo "Project copy: $p"
 stores=$(stores_for "$p")
 [ -n "$stores" ] || echo "No store for this project yet (no session has started in it)."
 for s in $stores; do
@@ -22,5 +24,7 @@ for s in $stores; do
     if (!n) console.log(all ? "  (nothing)" : "  (nothing active; --all shows ended ones)");
   ' "$s" "$all"
 done
-echo "── instruction files changed in the project"
-git -C "$p" status --short --untracked-files=all -- CLAUDE.md CLAUDE.local.md .claude ':(glob)**/CLAUDE.md' 2>/dev/null | grep -v 'settings' || echo "  (none)"
+echo "── instruction files changed in the project since the copy was made (+ added, - removed)"
+changes "$p" CLAUDE.md CLAUDE.local.md AGENTS.md .claude ':(glob)**/CLAUDE.md' ':(glob)**/CLAUDE.local.md' ':(glob)**/AGENTS.md' ':(exclude).claude/settings*.json' \
+  | awk '/^\+\+\+ /{f=$2; sub(/^b\//,"",f); print "  " f; next} /^(---|diff|index|new file|@@)/{next} /^[+-]/{print "    " $0}' \
+  | grep . || echo "  (none)"

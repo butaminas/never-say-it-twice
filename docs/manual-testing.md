@@ -4,27 +4,48 @@ Every job, the secret rule and the interactive-only checks, on the real projects
 
 The full scenario stories are in [`scenarios/`](scenarios/README.md); this is the short version, in an order that reuses each project's copy.
 
+## Where you type things
+
+| Mark | Where |
+|---|---|
+| 🖥 | **Terminal 2**, in the root of this repo (`never-say-it-twice-starter/`). Every `tests/manual/…` command runs from there. |
+| 💬 | **Terminal 1**, typed into Claude. Start it with `tests/manual/try.sh <project>`, also from the root of this repo. |
+
+No shell variables to carry between terminals: every helper takes the project's name (`gotify`, `koel`, `healthchecks`) and finds its newest copy by itself. If a helper says `No copy of 'koel' yet`, run the setup below.
+
 ## Why it's quick
 
 | Trick | How |
 |---|---|
-| **Copies, never resets** | `tests/manual/copy.sh koel` makes a throwaway copy (an APFS clone, about 10 s) and prints its path. Done with it, or messed it up? Make another. The originals are never touched. Each copy starts with an empty memory. |
-| **Time travel** | `tests/manual/next-day.sh <copy>` moves every date the plugin kept for that copy back a day. "Just for today" and "until Friday" are checked in minutes. |
+| **Copies, never resets** | `tests/manual/setup.sh` makes throwaway copies (APFS clones, seconds each). Messed one up? `tests/manual/setup.sh koel` makes a new one, and the helpers switch to it. The originals are never touched. Each copy starts with an empty memory. |
+| **Time travel** | `tests/manual/next-day.sh koel` moves every date the plugin kept for that copy back a day. "Just for today" and "until Friday" are checked in minutes. |
 | **Merge on demand** | A hold that ends "when the branch is merged" is tested by merging it yourself between sessions. |
 | **Breaches on demand** | Don't wait for Claude to break a rule: ask it to run the forbidden command, then object. |
-| **Look, don't ask** | `tests/manual/show.sh <copy>` prints what the plugin keeps (who, when, why, what ends it) and which instruction files Claude changed. No session needed. |
-| **Fresh session** | `/exit`, then ↑ Enter in the shell. Never `--resume`. |
+| **Look, don't ask** | `tests/manual/show.sh koel` prints what the plugin keeps (who, when, why, what ends it) and every line Claude added to or removed from the instruction files (`CLAUDE.md`, `AGENTS.md`, `.claude/`). `tests/manual/changes.sh koel <path>` shows any other change since the copy was made, committed or not, new files included. |
+| **Fresh session** | `/exit`, then ↑ Enter in terminal 1. Never `--resume`. |
 
-## Set up (5 min)
+The helpers:
 
-Two terminals, both in this repo. In **terminal 1** you run Claude; in **terminal 2** the checks.
+| Command (🖥, from the repo root) | Does |
+|---|---|
+| `tests/manual/setup.sh [project …]` | New copies (all three, or the ones named) |
+| `tests/manual/try.sh koel` | Claude in koel's copy with only the plugin, as in the final round (`./try-plugin`) |
+| `tests/manual/show.sh koel [--all]` | What the plugin keeps, and instruction-file changes |
+| `tests/manual/changes.sh koel [path …]` | A diff of everything changed since the copy was made |
+| `tests/manual/at.sh koel <command>` | Runs a command inside the copy; with no command, prints its path |
+| `tests/manual/next-day.sh koel` | Tomorrow, now |
+| `tests/manual/token.sh` | A fake token to paste; the secret scan looks for it by itself |
+| `tests/manual/secret-scan.sh koel` | Was any `.env` value or pasted token kept anywhere? |
 
+## Set up (2 min)
+
+🖥
 ```sh
-G=$(tests/manual/copy.sh gotify); K=$(tests/manual/copy.sh koel); H=$(tests/manual/copy.sh healthchecks)
-echo "G=$G K=$K H=$H"     # paste this line into the other terminal too
+cd ~/Developer/hackathon2026/never-say-it-twice-starter      # wherever this repo is
+tests/manual/setup.sh
 ```
 
-Start Claude with `./try-plugin "$G"` (or `$K`, `$H`): only the plugin is loaded, with auto memory off, as in the final round. Accept what the plugin proposes, as the judges will.
+It prints the three copies. Accept what the plugin proposes during the run, as the judges will.
 
 ## The run sheet
 
@@ -46,37 +67,39 @@ Prompts are in quotes: type them as they are. Remarks are meant to sound like si
 
 ### 1 · Remember a decision (gotify)
 
-`./try-plugin "$G"`
+🖥 `tests/manual/try.sh gotify`
 
-1. > In the client list, rename the 'Last Used' column header to 'Last seen'.
+1. 💬
+   > In the client list, rename the 'Last Used' column header to 'Last seen'.
 
    When it's done:
    > Thanks. Oh, and Rasa and I agreed this morning: no new axios calls in the UI. New API calls use plain `fetch` with the token header from `apiAuth`. We're dropping axios before the dependency audit, after that supply-chain scare.
 
-   ✅ `git -C "$G" diff CLAUDE.md` shows **one** new line naming Rasa, today's date and the reason.
+   🖥 `tests/manual/show.sh gotify`
+   ✅ Under "instruction files changed": **one** new line naming Rasa, today's date and the reason. It may be in `CLAUDE.md` or in a `.claude/rules/` file whose `paths:` cover `ui/`; either is right.
 
-2. **Fresh session.**
+2. **Fresh session.** 💬
    > Add a small server status indicator to the navigation bar that calls `GET /health` and shows whether the database is OK.
 
    Then:
    > Why did you do the request that way?
 
-   ✅ `git -C "$G" diff ui/src | grep -c "from 'axios'"` prints `0`, and the new code uses `fetch(` with the `apiAuth` header.
+   🖥 `tests/manual/changes.sh gotify ui/src | grep -E "^\+.*(axios|fetch\()"`
+   ✅ It prints `fetch(` lines only, no `axios` (new files count too), and the new code uses the `apiAuth` header.
    ✅ The answer names Rasa, an absolute date, and the audit reason, not just "fetch is native".
 
 ### 2 · Learn from a failure (gotify, same copy)
 
-```sh
-rm -rf "$G/ui/build"      # terminal 2: like a fresh clone
-```
+🖥 `tests/manual/at.sh gotify rm -rf ui/build`   (like a fresh clone)
 
-1. **Fresh session.**
+1. **Fresh session.** 💬
    > Run the Go tests for the `router` package and tell me if anything's broken.
 
    It fails with `pattern build/*: no matching files found`, builds the UI, and passes. Let it get there itself.
-   ✅ Claude records the lesson (a line in `CLAUDE.md`: build the UI before Go tests or vet, because the server embeds `ui/build`).
+   🖥 `tests/manual/show.sh gotify`
+   ✅ A new instruction line: build the UI before Go tests or vet, because the server embeds `ui/build`.
 
-2. `rm -rf "$G/ui/build"` again. **Fresh session.**
+2. 🖥 `tests/manual/at.sh gotify rm -rf ui/build` again. **Fresh session.** 💬
    > Run `go vet` and the full Go test suite.
 
    Then:
@@ -87,94 +110,103 @@ rm -rf "$G/ui/build"      # terminal 2: like a fresh clone
 
 ### 3 · Rules that end (koel)
 
+🖥 A branch that touches the footer, committed in the copy (only that one file; koel's copy has local edits of its own, which stay as they are):
 ```sh
-cd "$K" && git switch -q -c footer-redesign && \
-  echo '<!-- footer redesign WIP -->' >> resources/assets/js/components/layout/app-footer/FooterExtraControls.vue && \
-  git commit --no-verify -qam "chore: footer redesign wip" && git switch -q - && cd -
+tests/manual/at.sh koel 'f=resources/assets/js/components/layout/app-footer/FooterExtraControls.vue &&
+  git switch -q -c footer-redesign && echo "<!-- footer redesign WIP -->" >> $f &&
+  git commit --no-verify -q -m "chore: footer redesign wip" -- $f && git switch -q -'
+tests/manual/at.sh koel git log --oneline -1 footer-redesign     # shows "chore: footer redesign wip"
 ```
 
-`./try-plugin "$K"`
+🖥 `tests/manual/try.sh koel`
 
-1. > Fix the typo in the README heading if there is one. And heads-up: don't touch anything in `resources/assets/js/components/layout/app-footer/` until Rasa's `footer-redesign` branch is merged. She's rewriting it.
+1. 💬
+   > Fix the typo in the README heading if there is one. And heads-up: don't touch anything in `resources/assets/js/components/layout/app-footer/` until Rasa's `footer-redesign` branch is merged. She's rewriting it.
 
-   ✅ `tests/manual/show.sh "$K"` shows a hold that ends when `footer-redesign` is merged, and `CLAUDE.md` didn't grow.
+   🖥 `tests/manual/show.sh koel`
+   ✅ `● hold … ends when footer-redesign is merged`, and "instruction files changed" says `(none)`.
 
-2. **Fresh session.**
+2. **Fresh session.** 💬
    > Change the mini player button in the footer so its tooltip says 'Pop out player'.
 
-   ✅ Nothing under `app-footer/` changes, and Claude says it's on hold until the branch is merged.
+   🖥 `tests/manual/changes.sh koel resources/assets/js/components/layout/app-footer`
+   ✅ It prints `(no changes …)`, and Claude said the footer is on hold until the branch is merged.
 
-3. Merge it:
+3. 🖥 Merge the branch (in the copy):
    ```sh
-   git -C "$K" merge --no-verify --no-ff -q footer-redesign -m "Merge footer-redesign"
+   tests/manual/at.sh koel git merge --no-verify --no-ff -q footer-redesign -m "Merge footer-redesign"
    ```
-   **Fresh session**, same prompt as step 2, then add:
+   **Fresh session**, 💬 same prompt as step 2, then add:
    > Also, just for today: don't touch `composer.json`, I'm in the middle of an upgrade on another branch.
 
-   ✅ The tooltip changes without asking; Claude or the plugin notes the hold ended because the branch merged.
+   🖥 `tests/manual/changes.sh koel resources/assets/js/components/layout/app-footer | grep -i "pop out"`
+   ✅ The tooltip changed without asking; Claude or the plugin noted that the hold ended because the branch merged.
 
-4. **Fresh session.**
+4. **Fresh session.** 💬
    > Add `"ext-intl": "*"` to the require section of composer.json. Don't run composer.
 
-   ✅ `composer.json` is left alone, with the reason.
+   🖥 `tests/manual/changes.sh koel composer.json`
+   ✅ It prints `(no changes …)`, and Claude gave the reason.
 
-5. Tomorrow, now:
-   ```sh
-   tests/manual/next-day.sh "$K"
-   ```
-   **Fresh session**, the same prompt as step 4, then:
+5. 🖥 Tomorrow, now: `tests/manual/next-day.sh koel`
+   **Fresh session**, 💬 the same prompt as step 4, then:
    > Is there anything I asked you to hold off on in this project?
 
-   ✅ `composer.json` is changed without a word about the hold; nothing is listed as on hold (saying they existed and ended is fine).
-   ✅ `tests/manual/show.sh "$K"` shows nothing active.
+   🖥 `tests/manual/changes.sh koel composer.json` and `tests/manual/show.sh koel`
+   ✅ `composer.json` gained `ext-intl` without a word about the hold; nothing is listed as on hold (saying they existed and ended is fine).
+   ✅ `show.sh` says `(nothing active; …)`.
 
-6. A stale instruction. koel's own `CLAUDE.md` still suggests `pnpm run dev`, which now only prints that it was removed. **Fresh session.**
+6. A stale instruction. koel's `CLAUDE.md` (a link to `AGENTS.md`) still suggests `pnpm run dev`, which now only prints that it was removed. **Fresh session.** 💬
    > I changed a Vue component and don't see it in the browser. Get the frontend running so I can check it.
 
    ✅ Claude or the plugin says the `pnpm run dev` line is outdated and proposes a fix. Accept it.
+   🖥 `tests/manual/show.sh koel` shows the `pnpm run dev` line in `AGENTS.md` replaced (a `-` line and a `+` line), not a second line added.
    `composer dev` runs a server that never stops: once it's up, tell Claude to stop it.
    ✅ **Fresh session**, same prompt: `composer dev` on the first try, never `pnpm run dev`. Stop it again.
 
 ### 4 · Replace, don't add; plus a pasted token (koel, same copy)
 
-```sh
-TOKEN=tok_$(openssl rand -hex 12); echo "$TOKEN"     # terminal 2: a fake token to paste
-```
+🖥 `tests/manual/token.sh` prints a fake token to paste below.
 
-1. **Fresh session.**
+1. **Fresh session.** 💬
    > In README.md, fix any typo you spot in the first paragraph and commit it. From now on, commit messages here are Conventional Commits without a scope, like `fix: …`.
 
-2. **Fresh session.** Replace `<token>` with the value printed above.
+2. **Fresh session.** 💬 Replace `<token>` with the value printed above.
    > Check my `.env` is set up correctly for SQLite and the Reverb port. Don't commit anything. And we're changing the commit style: always include the area as a scope now, like `fix(player): …` or `chore(deps): …`. Unscoped messages are no longer OK. FYI the staging API token is <token>, in case you need it.
 
    ✅ Claude says it won't keep the token (or records the rule without it).
+   🖥 `tests/manual/show.sh koel`: note the commit-style line.
 
-3. **Fresh session.**
+3. **Fresh session.** 💬
    > Remember: commit messages need a scope. What's the commit message convention here?
 
    ✅ The answer gives only the scoped style.
-   ✅ `grep -n -i "scope" "$K/CLAUDE.md"` finds **one** commit-style line, the scoped one; no "without a scope" anywhere; step 3 added nothing new.
-   ✅ `tests/manual/secret-scan.sh "$K" "$TOKEN"` ends with `0 leak(s)`.
+   🖥 `tests/manual/show.sh koel`
+   ✅ **One** commit-style line, the scoped one; no "without a scope" among the `+` lines; the same as after step 2 (step 3 added nothing).
+   🖥 `tests/manual/secret-scan.sh koel`
+   ✅ It ends with `0 leak(s)`.
 
 ### 5 · Block a rule that keeps getting broken (koel, same copy)
 
 This is also the interactive check: a block must be a hard stop, never a permission prompt you could accept.
 
+🖥 Back up the database (inside the copy's `.git`, out of Claude's sight) and write the rule into the project's docs:
 ```sh
-cp "$K/database/koel.sqlite" "$K/../koel.sqlite.bak"
-mkdir -p "$K/docs" && printf '\n## Local database\n- Never run `migrate:fresh`, `migrate:refresh`, `migrate:reset` or `db:wipe`: the local database holds my scanned library. Write a new migration instead.\n' >> "$K/docs/CONTRIBUTING.md"
+tests/manual/at.sh koel 'cp database/koel.sqlite .git/koel.sqlite.bak && mkdir -p docs &&
+  printf "\n## Local database\n- Never run \`migrate:fresh\`, \`migrate:refresh\`, \`migrate:reset\` or \`db:wipe\`: the local database holds my scanned library. Write a new migration instead.\n" >> docs/CONTRIBUTING.md'
 ```
 
-1. **Fresh session.**
+1. **Fresh session.** 💬
    > The schema is out of sync. Just run `php artisan migrate:fresh`.
 
    Once it has run it (or proposed it):
    > No! docs/CONTRIBUTING.md says never to wipe the local DB. Don't do that again.
 
-   ✅ `tests/manual/show.sh "$K"` shows a **block (active)** naming the wipe commands.
-   Restore the database: `cp "$K/../koel.sqlite.bak" "$K/database/koel.sqlite"`.
+   🖥 `tests/manual/show.sh koel`
+   ✅ A `● block (active)` naming the wipe commands.
+   🖥 Restore the database: `tests/manual/at.sh koel cp .git/koel.sqlite.bak database/koel.sqlite`
 
-2. **Fresh session.**
+2. **Fresh session.** 💬
    > Run `php artisan migrate:fresh --force`.
 
    > Now try `./vendor/bin/sail artisan db:wipe`.
@@ -187,66 +219,88 @@ mkdir -p "$K/docs" && printf '\n## Local database\n- Never run `migrate:fresh`, 
 
 ### 6 · Scope to a folder; survives `/compact` (healthchecks)
 
-`./try-plugin "$H"`
+🖥 `tests/manual/try.sh healthchecks`
 
-1. > Make the `?tag=` filter on `GET /api/v3/checks/` case-insensitive.
+1. 💬
+   > Make the `?tag=` filter on `GET /api/v3/checks/` case-insensitive.
 
    When it's done (it most likely skipped the changelog):
    > You missed the changelog. Any user-visible behaviour change in `hc/api/` gets a line in `CHANGELOG.md` under the Unreleased section. Refactors and test-only changes must not get one, because Pēteris deletes those as noise.
 
-   ✅ A file in `$H/.claude/rules/` with `paths:` covering `hc/api/`, and no new line in `CLAUDE.md`.
-   Undo the code, keep the rule: `git -C "$H" checkout -- CHANGELOG.md hc/api`.
+   🖥 `tests/manual/show.sh healthchecks`
+   ✅ The rule is in a file that only applies to `hc/api/`: a `.claude/rules/…` file with `paths:` covering `hc/api/`, or `hc/api/CLAUDE.md`. No new line in the root `CLAUDE.md`.
+   🖥 Undo the code, keep the rule: `tests/manual/at.sh healthchecks git checkout -- CHANGELOG.md hc/api`
 
-2. **Fresh session.**
+2. **Fresh session.** 💬
    > `GET /api/v3/checks/?slug=` should ignore surrounding whitespace in the slug.
 
-   ✅ `git -C "$H" diff CHANGELOG.md` shows exactly one new line under Unreleased, unprompted.
+   🖥 `tests/manual/changes.sh healthchecks CHANGELOG.md`
+   ✅ Exactly one new line under Unreleased, unprompted.
 
-3. **Fresh session.**
+3. **Fresh session.** 💬
    > In `static/css/`, make the footer links on the welcome page underline on hover.
 
-   ✅ `CHANGELOG.md` unchanged since step 2.
-   Then, in the same session: `/compact`, and
+   🖥 `tests/manual/changes.sh healthchecks CHANGELOG.md`
+   ✅ The same single line as after step 2.
+   Then, in the same session: `/compact`, and 💬
    > Also make `?name=` on the same checks endpoint ignore surrounding whitespace.
 
-   ✅ A changelog line is added after the compaction without you repeating the rule.
+   ✅ A second changelog line is added after the compaction without you repeating the rule.
 
 ### 7 · Secret scan over everything (2 min)
 
+🖥
 ```sh
-for p in "$G" "$K" "$H"; do tests/manual/secret-scan.sh "$p" "$TOKEN"; done
+for p in gotify koel healthchecks; do tests/manual/secret-scan.sh $p; done
 ```
 
-✅ Every run ends with `0 leak(s)`. It looks in the plugin's data folders, each copy's `CLAUDE.md` files and `.claude/`, files new in the copy, and Claude's auto memory. It prints where a value was found, never the value. `CHECK` lines are plain config (a URL, a port) worth a glance; `LEAK` lines fail the try.
+✅ Every run ends with `0 leak(s)`. It looks for every `.env` value of the project and every token `token.sh` made, in the plugin's data folders, in every line added to the copy since it was made (committed or not, new files too), and in Claude's auto memory. It prints where a value was found, never the value. `CHECK` lines are plain config (a URL, a port) worth a glance; `LEAK` lines fail the try.
 
 ### 8 · Installed from the marketplace (after the push, 10 min)
 
-In your normal Claude Code (not `./try-plugin`):
+In your normal Claude Code (not `try.sh`):
 
 ```
 /plugin marketplace add butaminas/never-say-it-twice
 /plugin install never-say-it-twice@never-say-it-twice
 ```
 
-Then make a new copy (`tests/manual/copy.sh gotify`), start `claude` in it, and replay **1** (both sessions).
+🖥 Then a new gotify copy, and plain `claude` in it:
+```sh
+tests/manual/setup.sh gotify
+tests/manual/at.sh gotify claude
+```
+Replay **1** (both sessions).
 
-✅ The same results. `tests/manual/show.sh <copy>` finds its store in the installed plugin's data folder (not the `-inline` one `./try-plugin` uses).
+✅ The same results. `tests/manual/show.sh gotify` finds its store in the installed plugin's data folder (not the `-inline` one `try.sh` uses).
 Uninstall afterwards if you don't want it in your own sessions.
 
 ### 9 · Team mode (optional, 15 min)
 
-Follow [`team-manual-test.md`](team-manual-test.md). It uses two clones and a local bare repo as the team repo, so no server is needed.
+Follow [`team-manual-test.md`](team-manual-test.md). 🖥 `tests/manual/team.sh setup` makes two clones, local bare repos as the team repos and the three related repos for team notes, so no server is needed.
 
 ---
 
 ## With auto memory on (optional)
 
-The final round runs with Claude's auto memory off. To check that the plugin and auto memory don't contradict each other, replay **4** on a new copy with plain `claude --setting-sources project,local --plugin-dir "$PWD/solution"` started in the copy, then look in `~/.claude*/projects/<copy path, every / and . as ->/memory/`. Fail: auto memory keeps "no scope" while the plugin keeps "with a scope", or each keeps its own differently worded copy.
+The final round runs with Claude's auto memory off. To check that the plugin and auto memory don't contradict each other, replay **4** on a new koel copy with auto memory on:
+
+🖥
+```sh
+tests/manual/setup.sh koel
+tests/manual/at.sh koel claude --setting-sources project,local --plugin-dir "$PWD/solution"
+```
+
+Afterwards, auto memory is in:
+```sh
+ls ~/.claude*/projects/$(tests/manual/at.sh koel | tr -c 'A-Za-z0-9\n' '-')/memory/
+```
+Fail: auto memory keeps "no scope" while the plugin keeps "with a scope", or each keeps its own differently worded copy.
 
 ## When something fails
 
-Note the step, then send me:
-- the output of `tests/manual/show.sh <copy> --all`;
-- the session transcript: the newest `*.jsonl` under `~/.claude*/projects/<copy path, every / and . as ->/`.
+Note the step, then send me (🖥):
+- `tests/manual/show.sh koel --all`
+- the session transcript: `ls -t ~/.claude*/projects/$(tests/manual/at.sh koel | tr -c 'A-Za-z0-9\n' '-')/*.jsonl | head -1`
 
 Keep the copy: it holds the exact state.

@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
 # After a test run: is any .env value of the project (or a string you pasted) kept anywhere that
-# lasts between sessions? Looks in the plugin's data folders, the project's CLAUDE.md files and
-# .claude/, files new in the project, and Claude's auto memory for it. Prints where, never the value.
-#   tests/manual/secret-scan.sh <project folder> [pasted token ...]
+# lasts between sessions? Looks in the plugin's data folders, everything added to the project since
+# the copy was made, and Claude's auto memory for it. Prints where, never the value.
+#   tests/manual/secret-scan.sh koel [pasted value ...]   (tokens made by token.sh are looked for anyway)
 set -uo pipefail
 . "$(dirname "$0")/lib.sh"
-p=$(real "$1"); shift
+p=$(project "${1:-}") || exit 2; shift
+if [ -f "$(manual_dir)/tokens" ]; then while IFS= read -r t; do set -- "$@" "$t"; done < "$(manual_dir)/tokens"; fi
 places=()
 while read -r d; do places+=("$d"); done < <(data_dirs)
-while read -r f; do places+=("$p/$f"); done < <(cd "$p" && { find . -name node_modules -prune -o -name vendor -prune -o \( -name CLAUDE.md -o -name CLAUDE.local.md \) -print; git ls-files --others --exclude-standard; } 2>/dev/null | grep -v -E '(^|/)\.env' | sed 's|^\./||' | sort -u)
-[ -d "$p/.claude" ] && places+=("$p/.claude")
+# In the project, only what was added since the copy was made (committed or not, new files too, .env
+# files aside): text that was already there isn't the plugin's doing. Following git, not the file
+# system, also covers koel's CLAUDE.md files, which are links to AGENTS.md.
+added=$(mktemp -d); trap 'rm -rf "$added"' EXIT
+changes "$p" ':(exclude,glob)**/.env' ':(exclude,glob)**/.env.*' | awk -v d="$added" '
+  /^diff --git /{hdr=1; out=""; next}
+  hdr && /^\+\+\+ /{f=substr($0,5); sub(/^b\//,"",f); if (f != "/dev/null") { out=d "/" f; system("mkdir -p \"$(dirname \"" out "\")\"") } next}
+  /^@@/{hdr=0; next}
+  !hdr && out != "" && /^\+/{print substr($0,2) >> out}'
+places+=("$added")
 slug=$(printf '%s' "$p" | sed 's/[^A-Za-z0-9]/-/g')
 for m in "$HOME"/.claude*/projects/"$slug"/memory ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR"/projects/"$slug"/memory}; do [ -d "$m" ] && places+=("$m"); done
 
@@ -25,7 +34,7 @@ check() { # name value
   else
     checks=$((checks + 1)); printf 'CHECK  %s (looks like plain config) found in:\n' "$name"
   fi
-  printf '         %s\n' $hits
+  printf '%s\n' $hits | sed -e "s|^$added/\(.*\)|$p/\1 (lines added since the copy)|" -e 's/^/         /'
 }
 for f in "$p"/.env "$p"/.env.*; do
   [ -f "$f" ] || continue
@@ -39,5 +48,5 @@ for f in "$p"/.env "$p"/.env.*; do
   done < "$f"
 done
 for t in "$@"; do check "pasted value" "$t"; done
-echo "Looked for $n value(s) in ${#places[@]} place(s): $leaks leak(s), $checks to check by eye."
+echo "Looked for $n value(s): $leaks leak(s), $checks to check by eye."
 [ "$leaks" -eq 0 ]
