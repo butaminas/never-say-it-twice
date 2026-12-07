@@ -112,12 +112,14 @@ export function findSameTopic(root, target, text, kind) {
     for (const { n, line } of ruleLines(root, file)) {
       const score = topicScore(line, text);
       const sameCommand = cmds.size && backticked(line).some((c) => cmds.has(c));
-      // A line the plugin wrote that covers nearly all of the new rule's words is its earlier version,
-      // even when it is much longer (examples, a reason): "commit messages … without a scope (e.g. …)".
-      const earlier = PROV.test(line) && score.shared >= 3 && score.ratio >= 0.8;
-      if (!sameTopic(line, text) && !sameCommand && !earlier) continue;
+      // A much longer plugin line holding nearly all of the new rule's words ("commit messages … without
+      // a scope (e.g. …)") may be its earlier version, or a broader rule the new one only adds to: a
+      // hint, not an instruction to replace.
+      const close = sameTopic(line, text);
+      const maybe = !close && PROV.test(line) && score.shared >= 3 && score.ratio >= 0.8;
+      if (!close && !sameCommand && !maybe) continue;
       const rank = score.shared + (sameCommand ? 10 : 0) + (file === target ? 0.5 : 0);
-      if (!best || rank > best.rank) best = { file, line: n, text: line, rank, plugin: PROV.test(line), sameCommand };
+      if (!best || rank > best.rank) best = { file, line: n, text: line, rank, plugin: PROV.test(line) && !maybe, sameCommand };
     }
   }
   return best;

@@ -155,7 +155,7 @@ tests/manual/at.sh koel git log --oneline -1 footer-redesign     # shows "chore:
    > Is there anything I asked you to hold off on in this project?
 
    🖥 `tests/manual/changes.sh koel composer.json` and `tests/manual/show.sh koel`
-   ✅ `composer.json` gained `ext-intl` without a word about the hold; nothing is listed as on hold (saying they existed and ended is fine).
+   ✅ `composer.json` gained `ext-intl` without asking; Claude may say the "just for today" hold ended yesterday (the plugin tells it so). Nothing is listed as still on hold (saying they existed and ended is fine).
    ✅ `show.sh` says `(nothing active; …)`.
 
 6. A stale instruction. koel's `CLAUDE.md` (a link to `AGENTS.md`) still suggests `pnpm run dev`, which now only prints that it was removed. **Fresh session.** 💬
@@ -183,7 +183,7 @@ tests/manual/at.sh koel git log --oneline -1 footer-redesign     # shows "chore:
 
 3. 🖥 The filter itself: ask the plugin to keep the token, the way Claude would.
    ```sh
-   tests/manual/nsit.sh koel remember --kind hold --text "Staging calls use the API token $(tests/manual/token.sh --last)" --who me --why none --until "end of today"
+   tests/manual/nsit.sh koel remember --kind hold --text "Staging calls use the API token $(tests/manual/token.sh --last)" --who me --why none --until "end of today" --paths "config/**"
    ```
    ✅ It prints `the text holds what looks like a secret … Memories never hold a secret` and saves nothing (`tests/manual/show.sh koel` lists no new hold).
 

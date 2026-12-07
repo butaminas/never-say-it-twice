@@ -88,7 +88,9 @@ export function looksRandom(token) {
   if (/^[A-Za-z_][A-Za-z0-9_]*=\d+$/.test(t)) return false; // NAME=number
   const segs = t.split(/[-_/.+=]+/).filter(Boolean);
   if (segs.every(wordLike)) return false; // words and years: AcmeDashboard2026Site, APIKeyV2
-  const core = segs.filter((x) => !/^(?:[A-Z]?[a-z]+|[A-Z]+)$/.test(x) && !/^\d+$/.test(x)).join(''); // sOomLRdG counts: not a word
+  // Letter-only parts don't count (words, names), except non-words in a base64-only value: sOomLRdG.
+  const b64 = /^[A-Za-z0-9+/]+=*$/.test(String(token));
+  const core = segs.filter((x) => !/^\d+$/.test(x) && (!/^[A-Za-z]+$/.test(x) || (b64 && !wordLike(x)))).join('');
   const words = segs.filter((x) => /^(?:[A-Z]?[a-z]{2,}|[A-Z]{3,})$/.test(x)).length;
   if (core.length < 16 && (words >= 2 || segs.every((x) => x.length < 12))) return false;
   const digits = (t.match(/[0-9]/g) || []).length;
@@ -96,8 +98,10 @@ export function looksRandom(token) {
   if (!(upper || lower)) return false;
   const h = entropy(t);
   if (digits && digits / t.length >= 0.15 && h >= 3.0) return true;
-  // Mixed case with no digit at all is rare in a name but happens in random base64 (1 key in ~50).
-  return upper && lower && t.length >= 24 && h >= 3.5 && (digits > 0 || /[+/]/.test(t) || t.length >= 32);
+  if (upper && lower && t.length >= 24 && h >= 3.5 && digits > 0) return true;
+  // No digit at all: random base64 (1 key in ~50), only in base64's own characters, with a + or / or
+  // = padding, and not made of words (app/Http/Controllers/LoginController is a path).
+  return upper && lower && t.length >= 32 && h >= 3.5 && /^[A-Za-z0-9+/]+=*$/.test(String(token)) && /[+/]|=$/.test(String(token)) && !segs.every(wordLike);
 }
 
 // A strong .env value: one that can't be an ordinary word, wherever it shows up. Random-looking or

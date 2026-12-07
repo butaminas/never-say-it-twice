@@ -231,10 +231,19 @@ test('place: a line the person reworded, or one that says the opposite, is shown
   assert.doesNotMatch(place('Playlist names are trimmed before saving'), /may say the same/);
 });
 
-test('place: an earlier plugin line much longer than the new rule (examples, a link) is still its earlier version', () => {
+test('place: a much longer plugin line holding the new rule\'s words is named as a candidate, not replaced outright', () => {
   const root = project();
   fs.appendFileSync(path.join(root, 'CLAUDE.md'), '\n- Use [Conventional Commits](https://www.conventionalcommits.org/) without a scope for all commit messages (e.g. `fix: …`, `feat:`, `chore:`, `test:`, `refactor:`, `docs:`) — Ana, 2026-12-01\n');
   const s = session(root);
   const out = s.nsit('place', '--kind', 'convention', '--text', 'Use Conventional Commits with the area as a scope for all commit messages', '--who', 'me', '--why', 'none', '--where', 'all').stdout;
-  assert.match(out, /is an earlier version of this rule\. Replace it/);
+  assert.match(out, /may be on the same topic: "Use \[Conventional Commits\]/);
+  assert.doesNotMatch(out, /Replace it/);
+});
+
+test('place: a short rule inside a broader plugin line is not an order to replace it', () => {
+  const root = project();
+  fs.appendFileSync(path.join(root, 'CLAUDE.md'), '\n- Any user-visible behaviour change in server/ gets a line in CHANGELOG.md under the Unreleased section; refactors and test-only changes must not get one — Ana, 2026-12-01: noise\n');
+  const s = session(root);
+  const out = s.nsit('place', '--kind', 'convention', '--text', 'Changelog lines go under the Unreleased section', '--who', 'me', '--why', 'none', '--where', 'all').stdout;
+  assert.doesNotMatch(out, /Replace it|Also delete/);
 });
