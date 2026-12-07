@@ -4,6 +4,8 @@
 
 You agree something with a colleague, put a folder on hold, correct Claude, or watch it trip over the same build step again. Next session, it's all gone and you explain it again. This plugin listens while you work, records what matters once (with **who** said it, **when** and **why**), and brings it back only where it applies. It ends rules whose time is over, and it stops a command that keeps breaking a rule.
 
+▶️ **Demo (3 min):** https://youtu.be/Hcx-uoM3_W0
+
 The understanding is done by Claude in your session. The plugin adds hooks, a skill and a small CLI around it. It calls no model and no service of its own.
 
 | Without the plugin | With it |
