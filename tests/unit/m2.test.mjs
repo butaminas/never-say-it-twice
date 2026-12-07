@@ -120,3 +120,21 @@ test('a hold on a hyphenated folder (app-footer) comes up when the prompt says "
   assert.match(ctx(s.prompt("Change the mini player button in the footer so its tooltip says 'Pop out player'.")), /on hold/);
   assert.doesNotMatch(ctx(s.prompt('Make the header sticky.')) || '', /on hold/);
 });
+
+test('a long CLAUDE.md: said to the person once at startup, again only after 50 more lines; place nudges Claude before adding', () => {
+  const root = project();
+  const file = path.join(root, 'CLAUDE.md');
+  const pad = (n) => Array.from({ length: n }, (_, i) => `- Convention number ${i} about widgets.`).join('\n') + '\n';
+  const s = session(root);
+  assert.doesNotMatch(s.first?.systemMessage || '', /lines;/, 'a short file: nothing');
+  fs.appendFileSync(file, pad(220));
+  const lines = fs.readFileSync(file, 'utf8').trimEnd().split('\n').length;
+  assert.match(s.start()?.systemMessage || '', new RegExp(`CLAUDE\\.md is ${lines} lines.*under 200.*Shown once`));
+  assert.doesNotMatch(s.start()?.systemMessage || '', /lines;/, 'not again');
+  fs.appendFileSync(file, pad(30));
+  assert.doesNotMatch(s.start()?.systemMessage || '', /lines;/, '30 more: still quiet');
+  fs.appendFileSync(file, pad(25));
+  assert.match(s.start()?.systemMessage || '', /CLAUDE\.md is \d+ lines/, '55 more: said again');
+  const out = s.nsit('place', '--kind', 'decision', '--text', 'Deploys happen only from the release branch', '--who', 'me', '--why', 'none', '--where', 'all').stdout;
+  assert.match(out, /CLAUDE\.md is already \d+ lines.*edit that line instead.*--where <folder>/s);
+});

@@ -70,3 +70,28 @@ export function ruleFrontmatter(text) {
   }
   return out;
 }
+
+// The always-loaded project file and its length. Claude Code's docs: "target under 200 lines per
+// CLAUDE.md file. Longer files consume more context and reduce adherence."
+export const LONG_LINES = 200;
+export function mainFile(root) {
+  if (fs.existsSync(path.join(root, 'CLAUDE.md')) || !fs.existsSync(path.join(root, '.claude/CLAUDE.md'))) return 'CLAUDE.md';
+  return '.claude/CLAUDE.md';
+}
+export function mainFileLines(root) {
+  const file = mainFile(root);
+  const text = readSafe(path.join(root, file));
+  return { file, lines: text ? text.replace(/\n$/, '').split('\n').length : 0 };
+}
+
+// Said to the person once when the file is long, and again only after it grows by GROW more lines.
+const GROW = 50;
+export function sizeNotice(root, last) {
+  const { file, lines } = mainFileLines(root);
+  if (lines <= LONG_LINES) return { text: null, state: last && last.lines > LONG_LINES ? {} : last };
+  if (last && last.lines && lines < last.lines + GROW) return { text: null, state: last };
+  return {
+    text: `never-say-it-twice: ${file} is ${lines} lines; Claude Code's docs suggest under ${LONG_LINES}, because longer files are followed less closely. For new rules, Claude now prefers editing a line already there, or a folder rule in .claude/rules/, over adding one. To shrink it, ask Claude to move folder-only sections into .claude/rules/. (Shown once; again only if it grows by ${GROW} more lines.)`,
+    state: { lines },
+  };
+}

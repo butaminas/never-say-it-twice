@@ -6,7 +6,7 @@ import { findSecrets, envNamesIn } from './secrets.js';
 import { localDate } from './render.js';
 import { whoami } from './project.js';
 import { TEMP, MOMENT, TASK, sameTopic, topicScore, rulePart, PROV, matched, tokens } from './text.js';
-import { instructionFiles, readSafe } from './instructions.js';
+import { instructionFiles, readSafe, mainFile, mainFileLines, LONG_LINES } from './instructions.js';
 import { topFolders, folderOf, ruleFileFor, stripFrontmatterWithOffset } from './native.js';
 import { commands } from './shell.js';
 
@@ -53,10 +53,6 @@ export function buildLine({ text, who, date, why }) {
 
 // --- where it goes ----------------------------------------------------------------------------------
 
-function mainFile(root) {
-  if (fs.existsSync(path.join(root, 'CLAUDE.md')) || !fs.existsSync(path.join(root, '.claude/CLAUDE.md'))) return 'CLAUDE.md';
-  return '.claude/CLAUDE.md';
-}
 
 function folderList(root) { return topFolders(root).join(', ') || '(none)'; }
 
@@ -236,6 +232,10 @@ export function place(opt, { root, envValues = [], now = new Date() }) {
     out.push('Create it with Write, exactly:', '', body.trimEnd(), '');
   } else {
     const at = insertionPoint(root, target, opt.text, kind);
+    const size = where.all ? mainFileLines(root) : null;
+    if (size && size.lines > LONG_LINES) {
+      out.push(`${target} is already ${size.lines} lines (Claude Code's docs suggest under ${LONG_LINES}; longer files are followed less closely). Before adding: if a line there already covers this, edit that line instead; if the rule is really about one folder, run this again with --where <folder>. Add it only if neither fits.`, '');
+    }
     out.push(at.heading ? `Add this line after line ${at.after}, the last bullet under "${at.heading}":` : `Add this line at the end (after line ${at.after}):`, '', line, '');
   }
   if (same && same.plugin) out.push(`Also delete line ${same.line} of ${same.file}, the earlier version of this rule.`);

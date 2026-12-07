@@ -92,7 +92,7 @@ A rule that holds one is refused before it is written; Claude records it without
 
 | File | What |
 |---|---|
-| `CLAUDE.md` (or `.claude/CLAUDE.md` if that's where yours is) | Project-wide decisions, conventions and lessons, one line each |
+| `CLAUDE.md` (or `.claude/CLAUDE.md` if that's where yours is) | Project-wide decisions, conventions and lessons, one line each. Over 200 lines (the limit Claude Code's docs suggest), Claude is asked to edit an existing line or use a folder rule before adding one, and you're told once at startup (again only if it grows by 50 more lines). |
 | `.claude/rules/<folder>.md` | Rules for one folder, with a `paths:` filter |
 
 The plugin itself edits instruction and memory files (these, Claude's auto memory for the project, your own `~/.claude` rules) only to replace a secret Claude just added there with `[removed]`.
@@ -105,7 +105,7 @@ The plugin itself edits instruction and memory files (these, Claude's auto memor
 | `projects/<key>/memories/<id>.md` | Holds, task and moment rules, blocks: text, who, when, why, what ends it, status | Until removed |
 | `projects/<key>/sessions/<id>.json` | Per-session bookkeeping: hashes of what this turn did | 3 days |
 | `projects/<key>/sessions/<id>.lines.json` | Hashes of the lines in your instruction files at each turn's start, so your lines are told from Claude's. Hashes only, no text. | 3 days |
-| `projects/<key>/state/` | Small per-project state: the last branch-merge check per hold, team consent, local changes to team rules | While needed |
+| `projects/<key>/state/` | Small per-project state: the last branch-merge check per hold, team consent, local changes to team rules, the `CLAUDE.md` length you were last told about | While needed |
 | `projects/<key>/cache/` | An index of the parsed memories (one for the active ones, one for all), so hooks don't reread thousands of files. Never written if it would hold a secret. | Rebuilt when memories change |
 | `hot/<key>` | An empty marker: this project has an active hold (lets file reads skip Node otherwise) | While a hold is active |
 | `cache/`, `node-path` | Project identity cache; the Node path that worked | Until removed |

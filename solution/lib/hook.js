@@ -13,6 +13,7 @@ import { cue, statements, touches, WHY, PROV } from './text.js';
 import { provenanceLines, rel as relPath, classify } from './native.js';
 import { checkWrite, checkBash, isAutoMemory, NSIT_SAFE, WRITES_KNOWLEDGE } from './guards.js';
 import { bashWrites } from './rules.js';
+import { sizeNotice } from './instructions.js';
 import { staleLines, removalLine, noteFailure, noteEdit, noteSuccess, maskedFailure, LESSON_LINE } from './learn.js';
 import { refresh, checkHoldWrite, endedHoldNote, checkHoldRead, checkHoldBash, checkMoment, checkTaskTrigger, promptLines, momentBookkeeping, checkBlock, blockBookkeeping, asksUnblock, UNBLOCK_LINE, contextOut, noteLines } from './enforce.js';
 
@@ -107,6 +108,15 @@ const handlers = {
     const out = {};
     if (store.readOnly) out.systemMessage = 'never-say-it-twice: this project\'s memory was written by a newer version of the plugin, so this version only reads it. Update the plugin to record new memories.';
     if (shared && shared.error && ctx.input.source === 'startup') out.systemMessage = `never-say-it-twice: ${shared.error}`;
+    // A long CLAUDE.md: told once at startup, and again only if it keeps growing.
+    if (ctx.input.source === 'startup' && !store.readOnly) {
+      try {
+        const last = store.getState('size-notice', {});
+        const n = sizeNotice(project.root, last);
+        if (JSON.stringify(n.state || {}) !== JSON.stringify(last)) store.setState('size-notice', n.state || {});
+        if (n.text) out.systemMessage = [out.systemMessage, n.text].filter(Boolean).join('\n');
+      } catch { /* shown next time */ }
+    }
     const lines = [staleLines(project.root)];
     if (shared && shared.name && store.team) {
       const others = otherProjects(store.team.dir, store.team.names);
