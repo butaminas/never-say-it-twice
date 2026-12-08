@@ -23,7 +23,9 @@ Requires Claude Code and **Node.js 22 or newer** (tested on 22.0 through 26).
 /plugin install never-say-it-twice@never-say-it-twice
 ```
 
-Start a new session in your project. Nothing needs configuring.
+Start a new session in your project. Nothing needs configuring: it runs in **solo** mode.
+
+> **Solo or team?** Some Claude Code versions ask for **Mode** and **Team memory repos** during install; others pick the default (`solo`) without asking. Either way you can change it later: `/plugin` → **Installed** → **never-say-it-twice** → **Configure options**. See [Team mode](#-team-mode-optional).
 
 - To try it without your own settings: `./try-plugin ~/some-project` from a clone of this repo.
 - If no Node 22+ is found, the plugin stays out of the way and says so once a day at session start. Set `NSIT_NODE` to a Node path to choose one.
@@ -140,12 +142,16 @@ flowchart LR
 
 **Set up**
 
-1. Make an empty private git repo for the team's memory (everyone needs push access). Check that `git clone <url>` works without a prompt (ssh key or credential helper).
-2. `/plugin` → never-say-it-twice → Configure options: **Mode** `team`, **Team memory repos** its URL. Or set `NSIT_MODE=team` and `NSIT_TEAM_REPO=<url>` in the environment Claude Code starts in. Start a new session.
-3. In a project, ask Claude to *"share this project's memory with the team"*. It runs `nsit team connect`, which adds the repo to the team repo's `team.json`.
-4. Each teammate, once per project: the first session in a listed project says so, and the team's rules apply from then on. Their own rules are shared only after they say yes the same way.
+1. Make an **empty** private git repo for the team's memory (everyone needs push access). Don't add anything to it: the plugin creates `team.json` and `memories/` itself. Check that `git clone <url>` works without a prompt (ssh key or credential helper).
+2. Turn team mode on, on every teammate's machine. If the install asked for **Mode** and **Team memory repos**, set them there. If it didn't ask (some Claude Code versions pick `solo` without asking), go to:
 
-**`team.json`** (one per team repo) says which projects the team covers:
+   `/plugin` → **Installed** → **never-say-it-twice** → **Configure options**, set **Mode** to `team` and **Team memory repos** to the team repo's URL.
+
+   Or set `NSIT_MODE=team` and `NSIT_TEAM_REPO=<url>` in the environment Claude Code starts in. Then start a new session. To check, ask Claude "what is the team status?" (it runs `nsit team status`, which shows the mode in use).
+3. One person, in each project: ask Claude to *"share this project's memory with the team"*. It runs `nsit team connect`, which **creates `team.json` in the team repo** if there is none yet, adds this project to it, then commits and pushes.
+4. Each teammate, once per project: the first session in a listed project says so, and the team's rules apply from then on. Their own rules are shared only after they say yes the same way (that adds nothing new to `team.json`).
+
+**`team.json`** (one per team repo) says which projects the team covers. **You don't write it:** step 3 creates it and adds each project you share. Edit it by hand only for what the plugin doesn't do for you, such as a pattern that covers a whole org. It looks like this:
 
 ```json
 { "version": 1, "repos": {
